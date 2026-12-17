@@ -37,3 +37,21 @@ Chronological activity log recording updates, completed steps, verification runs
   - `docs/logs/HISTORY.md` (updated)
 - **Verification / Test Runs**:
   - N/A (documentation-only update; no Go files exist yet).
+
+---
+
+## 2026-12-17 — Environment Verification: Go Toolchain Ready
+
+- **Step**: Pre-Prompt 0 (Verification & blocker cleared)
+- **Summary**:
+  - Confirmed `go` (`go1.27.5 windows/amd64`) and `gofmt` are now installed and available on `PATH`.
+  - Cleared the Go toolchain blocker in `docs/logs/STATE.md`.
+  - Confirmed no git remotes exist and workspace remains strictly local with no Go application code yet.
+- **Files Touched**:
+  - `docs/logs/STATE.md` (updated)
+  - `docs/logs/HISTORY.md` (updated)
+- **Verification / Test Runs**:
+  - `go version`: `go version go1.27.5 windows/amd64` (passed)
+  - `gofmt -l .`: empty output, exit 0 (passed)
+  - `go vet ./...`: skipped — no Go files exist yet.
+  - `git remote -v`: empty (local-only verified).
