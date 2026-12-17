@@ -108,7 +108,7 @@ func (s *Service) RegisterManualPeer(addr, name string) (syncstate.PeerRecord, e
 	}
 
 	peer := model.Peer{
-		ID:       "manual-" + net.JoinHostPort(host, strconv.Itoa(port)),
+		ID:       syncstate.ManualPeerID(net.JoinHostPort(host, strconv.Itoa(port))),
 		Name:     name,
 		IP:       host,
 		Port:     port,

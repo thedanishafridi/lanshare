@@ -304,6 +304,10 @@ func (n *Node) Start(ctx context.Context) error {
 			}
 		},
 		OnRetry: n.opts.OnRetry,
+		OnPeerNamed: func(rec syncstate.PeerRecord) {
+			n.logger.Info("peer named", "peer_id", rec.Peer.ID, "name", rec.Peer.Name, "addr", rec.Peer.Addr())
+			n.broker.PublishPeers(n.store.ModelPeersSnapshot())
+		},
 		OnTransferDone: func(job model.TransferJob, rec model.HistoryRecord) {
 			n.broker.PublishTransferDone(job)
 			if recs, listErr := n.history.List(context.Background()); listErr == nil {
@@ -353,6 +357,9 @@ func (n *Node) Start(ctx context.Context) error {
 				"manual", rec.Peer.Manual,
 			)
 			n.broker.PublishPeers(n.store.ModelPeersSnapshot())
+			if rec.Peer.Manual && rec.Peer.Name == rec.Peer.Addr() {
+				go n.probeManualPeer(runCtx, sup, rec.Peer.Addr())
+			}
 			if n.opts.OnPeerDiscovered != nil {
 				n.opts.OnPeerDiscovered(rec)
 			}
@@ -471,6 +478,31 @@ func (n *Node) Start(ctx context.Context) error {
 	)
 
 	return nil
+}
+
+// manualProbeAttempts bounds how often a manual peer is dialled to learn its name.
+const manualProbeAttempts = 8
+
+// probeManualPeer dials a manual peer until a HELLO succeeds, so the peer list shows its
+// real name instead of the address it was added with. It gives up after a few tries; any
+// later list, send or pull learns the name the same way.
+func (n *Node) probeManualPeer(ctx context.Context, sup *transfer.Supervisor, addr string) {
+	delay := time.Second
+	for attempt := 0; attempt < manualProbeAttempts; attempt++ {
+		err := sup.ProbePeer(ctx, addr)
+		if err == nil {
+			return
+		}
+		n.logger.Debug("manual peer probe failed", "addr", addr, "attempt", attempt+1, "err", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		if delay < 15*time.Second {
+			delay *= 2
+		}
+	}
 }
 
 // ListPeerFiles fetches the remote peer's validated relative shared/ file listing.

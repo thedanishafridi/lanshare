@@ -151,6 +151,30 @@ func (s *Store) UpsertPeer(peer model.Peer) (PeerRecord, bool) {
 	return existing.Clone(), changed
 }
 
+// RenameManualPeer replaces the placeholder name (the address) of the manual peer
+// registered for addr (host:port) with the name its HELLO announced. A name the user
+// chose is kept. It reports false when no such manual peer exists, name is empty, or
+// the peer already has a real name.
+func (s *Store) RenameManualPeer(addr, name string) (PeerRecord, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return PeerRecord{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.peers[ManualPeerID(addr)]
+	if !ok || !rec.Peer.Manual || strings.TrimSpace(rec.Peer.Name) != rec.Peer.Addr() {
+		return PeerRecord{}, false
+	}
+	rec.Peer.Name = name
+	return rec.Clone(), true
+}
+
+// ManualPeerID returns the peer ID used for a manual peer registered at addr (host:port).
+func ManualPeerID(addr string) string {
+	return "manual-" + addr
+}
+
 // GetPeer returns a copy of the PeerRecord for peerID.
 func (s *Store) GetPeer(peerID string) (PeerRecord, bool) {
 	s.mu.RLock()

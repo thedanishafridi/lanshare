@@ -255,3 +255,30 @@ func TestStoreMultiGoroutineStressRace(t *testing.T) {
 		t.Fatalf("expected 0 permits held after stress test, got %d", store.SendSemaphore().InUse())
 	}
 }
+
+func TestRenameManualPeerReplacesOnlyPlaceholderName(t *testing.T) {
+	store := NewStore(1)
+	store.UpsertPeer(model.Peer{ID: ManualPeerID("127.0.0.1:9002"), Name: "127.0.0.1:9002", IP: "127.0.0.1", Port: 9002, Manual: true})
+	store.UpsertPeer(model.Peer{ID: ManualPeerID("127.0.0.1:9003"), Name: "Chosen", IP: "127.0.0.1", Port: 9003, Manual: true})
+	store.UpsertPeer(model.Peer{ID: "disc-1", Name: "10.0.0.5:9000", IP: "10.0.0.5", Port: 9000})
+
+	if _, ok := store.RenameManualPeer("127.0.0.1:9002", "  "); ok {
+		t.Fatal("blank HELLO name must not rename")
+	}
+	rec, ok := store.RenameManualPeer("127.0.0.1:9002", "Bob")
+	if !ok || rec.Peer.Name != "Bob" {
+		t.Fatalf("placeholder not renamed: ok=%v rec=%+v", ok, rec)
+	}
+	if _, ok := store.RenameManualPeer("127.0.0.1:9002", "Other"); ok {
+		t.Fatal("a learned name must not be replaced")
+	}
+	if _, ok := store.RenameManualPeer("127.0.0.1:9003", "Bob"); ok {
+		t.Fatal("a user-chosen name must be kept")
+	}
+	if _, ok := store.RenameManualPeer("10.0.0.5:9000", "Eve"); ok {
+		t.Fatal("discovered (non-manual) peers are not renamed here")
+	}
+	if _, ok := store.RenameManualPeer("127.0.0.1:1", "Nobody"); ok {
+		t.Fatal("unknown address must not create a peer")
+	}
+}

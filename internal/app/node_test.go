@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -282,5 +283,48 @@ func TestNodeWiredWebUILiveEndpoints(t *testing.T) {
 	_ = stResp.Body.Close()
 	if stResp.StatusCode != http.StatusOK || st.UIAddr != nodeA.UIAddr() || len(st.Peers) != 1 {
 		t.Fatalf("unexpected /api/state: status=%d st=%+v", stResp.StatusCode, st)
+	}
+}
+
+// A peer added with --peer shows its address until a HELLO reveals the real name; the node
+// must probe it so the peer list shows "Server-B" without the user opening the peer first.
+func TestManualPeerLearnsNameFromHello(t *testing.T) {
+	nodeB := startTestNode(t, "Server-B", NodeOptions{})
+
+	cfg, err := config.ParseFlags([]string{
+		"--port", "0",
+		"--discovery-port", "0",
+		"--data-dir", t.TempDir(),
+		"--name", "Client-A",
+		"--ui-addr", "127.0.0.1:0",
+		"--peer", fmt.Sprintf("127.0.0.1:%d", nodeB.TCPPort()),
+	})
+	if err != nil {
+		t.Fatalf("ParseFlags: %v", err)
+	}
+	nodeA, err := NewNode(cfg, NodeOptions{
+		Logger:                    config.NewLoggerWithWriter(io.Discard, slog.LevelError),
+		TCPListenHost:             "127.0.0.1",
+		DisableInterfaceBroadcast: true,
+		WorkerExec:                testWorkerExec(),
+	})
+	if err != nil {
+		t.Fatalf("NewNode: %v", err)
+	}
+	if err := nodeA.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() { _ = nodeA.Stop() })
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		peers := nodeA.store.ModelPeersSnapshot()
+		if len(peers) == 1 && peers[0].Name == "Server-B" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("manual peer never learned its name: %+v", peers)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }

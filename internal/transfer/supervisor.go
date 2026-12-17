@@ -75,6 +75,9 @@ type SupervisorConfig struct {
 	OnProgress           func(model.ProgressEvent)
 	OnRetry              func(transferID string, attempt int, delay time.Duration, reason string)
 	OnTransferDone       func(model.TransferJob, model.HistoryRecord)
+	// OnPeerNamed fires when a HELLO reveals the real name of a manually added peer
+	// that is still labelled with its address.
+	OnPeerNamed func(syncstate.PeerRecord)
 }
 
 type workerPipeMsgKind uint8
@@ -335,6 +338,35 @@ func (s *Supervisor) localHello() protocol.HelloMsg {
 	}
 }
 
+// learnPeerName records the name a peer announced in HELLO on the manual peer
+// registered for peerAddr, so manual peers stop showing their address as a name.
+func (s *Supervisor) learnPeerName(peerAddr string, hello protocol.HelloMsg) {
+	rec, ok := s.cfg.Store.RenameManualPeer(peerAddr, hello.Name)
+	if ok && s.cfg.OnPeerNamed != nil {
+		s.cfg.OnPeerNamed(rec)
+	}
+}
+
+// helloPeer exchanges HELLO on an outbound conn to peerAddr, learning the peer's name.
+func (s *Supervisor) helloPeer(ctx context.Context, conn net.Conn, peerAddr string) error {
+	remote, err := ExchangeHello(ctx, conn, s.localHello())
+	if err != nil {
+		return err
+	}
+	s.learnPeerName(peerAddr, remote)
+	return nil
+}
+
+// ProbePeer dials peerAddr and completes a HELLO exchange so a manual peer learns its name.
+func (s *Supervisor) ProbePeer(ctx context.Context, peerAddr string) error {
+	conn, err := (&net.Dialer{Timeout: DefaultControlTimeout}).DialContext(ctx, "tcp", peerAddr)
+	if err != nil {
+		return fmt.Errorf("dial peer %q: %w", peerAddr, err)
+	}
+	defer conn.Close()
+	return s.helloPeer(ctx, conn, peerAddr)
+}
+
 func (s *Supervisor) handleControlConn(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
 
@@ -343,6 +375,7 @@ func (s *Supervisor) handleControlConn(ctx context.Context, conn net.Conn) {
 		s.cfg.Logger.Debug("control HELLO failed", "remote", conn.RemoteAddr().String(), "err", err)
 		return
 	}
+	s.learnPeerName(net.JoinHostPort(remoteHostFromConn(conn), strconv.Itoa(remoteHello.TCPPort)), remoteHello)
 
 	if err := setReadDeadline(ctx, conn, DefaultControlTimeout); err != nil {
 		return
@@ -651,7 +684,7 @@ func (s *Supervisor) ListPeerFiles(ctx context.Context, peerAddr string) (protoc
 	}
 	defer conn.Close()
 
-	if _, err := ExchangeHello(ctx, conn, s.localHello()); err != nil {
+	if err := s.helloPeer(ctx, conn, peerAddr); err != nil {
 		return protocol.ListRespMsg{}, err
 	}
 	return RequestFileList(ctx, conn)
@@ -966,7 +999,7 @@ func (s *Supervisor) sendPullRequest(
 	}
 	defer conn.Close()
 
-	if _, err := ExchangeHello(ctx, conn, s.localHello()); err != nil {
+	if err := s.helloPeer(ctx, conn, peerAddr); err != nil {
 		return protocol.RedirectMsg{}, false, err
 	}
 
@@ -1279,7 +1312,7 @@ func (s *Supervisor) negotiatePushOffer(
 	}
 	defer conn.Close()
 
-	if _, err := ExchangeHello(ctx, conn, s.localHello()); err != nil {
+	if err := s.helloPeer(ctx, conn, peerAddr); err != nil {
 		return OfferDecision{}, protocol.RedirectMsg{}, false, err
 	}
 
