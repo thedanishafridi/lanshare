@@ -158,6 +158,8 @@ Dependencies flow strictly downward (no circular imports):
     │   ├── udp_windows.go        # net.ListenConfig Control setting SO_REUSEADDR + SO_BROADCAST (//go:build windows)
     │   ├── interfaces.go         # Active non-loopback IPv4 interface enumeration & broadcast computation with per-interface error isolation
     │   ├── discovery.go          # Periodic UDP beacons, manual --peer targets, self-PeerID ignore, syncstate upsert & stale expiry
+    │   ├── ratelimit.go          # Per-source-IP token bucket for incoming beacons
+    │   ├── ratelimit_test.go     # Flood throttling and discovered-peer cap tests
     │   └── discovery_test.go     # Loopback UDP, SO_REUSEADDR multi-bind, interface isolation, self-ignore & expiry tests
     ├── progress/
     │   ├── broker.go             # Fan-out SSE Broker, ~10/sec throttling, EMA speed/ETA, slow-client coalescing & terminal preservation
@@ -364,7 +366,7 @@ Broadcast periodically (e.g., every 2–3s) to `255.255.255.255:<discovery-port>
 }
 ```
 
-Peers expire after a TTL (e.g. `10s` without a beacon) unless added as static/manual peers (`--peer` or Web UI manual add). Self-beacons matching local `peer_id` are ignored.
+Peers expire after a TTL (e.g. `10s` without a beacon) unless added as static/manual peers (`--peer` or Web UI manual add). Self-beacons matching local `peer_id` are ignored. The UDP port accepts packets from anyone on the LAN, so the listener also bounds what a sender can do: each source IP gets a token bucket (5 beacons per second sustained, burst of 10), and the table holds at most 256 discovered peers. Beacons from a new peer ID beyond the cap are dropped, while peers already in the table keep refreshing. Manual peers are not counted against the cap.
 
 ---
 

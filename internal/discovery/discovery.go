@@ -35,15 +35,24 @@ type Config struct {
 	BroadcastInterval         time.Duration
 	PeerTTL                   time.Duration
 	ExpiryInterval            time.Duration
-	Logger                    *slog.Logger
-	OnPeerUpdate              func(rec syncstate.PeerRecord, changed bool)
-	OnPeerExpired             func(rec syncstate.PeerRecord)
+	// BeaconRatePerSource and BeaconBurstPerSource bound how many beacons per second one
+	// source IP may deliver; zero values use the defaults.
+	BeaconRatePerSource  float64
+	BeaconBurstPerSource int
+	// MaxDiscoveredPeers caps non-manual peers; beacons from new IDs beyond it are dropped.
+	// Zero uses DefaultMaxDiscoveredPeers.
+	MaxDiscoveredPeers int
+	Logger             *slog.Logger
+	OnPeerUpdate       func(rec syncstate.PeerRecord, changed bool)
+	OnPeerExpired      func(rec syncstate.PeerRecord)
 }
 
 // Service runs UDP broadcast peer discovery, manual peer registration, and stale peer expiry.
 type Service struct {
-	cfg   Config
-	store *syncstate.Store
+	cfg     Config
+	store   *syncstate.Store
+	limiter *sourceLimiter
+	now     func() time.Time
 
 	mu        sync.Mutex
 	conn      net.PacketConn
@@ -74,12 +83,23 @@ func NewService(cfg Config, store *syncstate.Store) (*Service, error) {
 	if cfg.ExpiryInterval <= 0 {
 		cfg.ExpiryInterval = DefaultExpiryInterval
 	}
+	if cfg.BeaconRatePerSource <= 0 {
+		cfg.BeaconRatePerSource = DefaultBeaconRatePerSource
+	}
+	if cfg.BeaconBurstPerSource <= 0 {
+		cfg.BeaconBurstPerSource = DefaultBeaconBurstPerSource
+	}
+	if cfg.MaxDiscoveredPeers <= 0 {
+		cfg.MaxDiscoveredPeers = DefaultMaxDiscoveredPeers
+	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
 	return &Service{
-		cfg:   cfg,
-		store: store,
+		cfg:     cfg,
+		store:   store,
+		limiter: newSourceLimiter(cfg.BeaconRatePerSource, cfg.BeaconBurstPerSource),
+		now:     time.Now,
 	}, nil
 }
 
@@ -343,6 +363,14 @@ func (s *Service) recvLoop(ctx context.Context, conn net.PacketConn) {
 }
 
 func (s *Service) handleDatagram(data []byte, remoteAddr net.Addr) {
+	// Throttle per source before spending any work on decoding.
+	if srcHost, _, err := net.SplitHostPort(remoteAddr.String()); err == nil {
+		if !s.limiter.allow(srcHost, s.now()) {
+			s.cfg.Logger.Debug("dropping discovery beacon over per-source rate limit", "remote", srcHost)
+			return
+		}
+	}
+
 	beacon, err := protocol.DecodeBeacon(data)
 	if err != nil {
 		s.cfg.Logger.Debug("ignoring invalid discovery beacon", "remote", remoteAddr.String(), "err", err)
@@ -358,17 +386,34 @@ func (s *Service) handleDatagram(data []byte, remoteAddr net.Addr) {
 		return
 	}
 
+	if _, known := s.store.GetPeer(beacon.PeerID); !known && s.discoveredPeerCount() >= s.cfg.MaxDiscoveredPeers {
+		s.cfg.Logger.Debug("dropping beacon from new peer: discovered peer table is full",
+			"peer_id", beacon.PeerID, "cap", s.cfg.MaxDiscoveredPeers)
+		return
+	}
+
 	rec, changed := s.store.UpsertPeer(model.Peer{
 		ID:       beacon.PeerID,
 		Name:     beacon.Name,
 		IP:       host,
 		Port:     beacon.TCPPort,
-		LastSeen: time.Now().UTC(),
+		LastSeen: s.now().UTC(),
 		Manual:   false,
 	})
 	if s.cfg.OnPeerUpdate != nil {
 		s.cfg.OnPeerUpdate(rec, changed)
 	}
+}
+
+// discoveredPeerCount counts non-manual peers; manual peers are operator-chosen and uncapped.
+func (s *Service) discoveredPeerCount() int {
+	n := 0
+	for _, rec := range s.store.PeersSnapshot() {
+		if !rec.Peer.Manual {
+			n++
+		}
+	}
+	return n
 }
 
 func (s *Service) expiryLoop(ctx context.Context) {
