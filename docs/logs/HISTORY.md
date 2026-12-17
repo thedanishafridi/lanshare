@@ -23,3 +23,17 @@ Chronological activity log recording updates, completed steps, verification runs
 - **Issues & Notes**:
   - Workspace had no `.git` repository yet; ran `git init` before committing.
   - `go` / `gofmt` were not found on `PATH`; noted in `STATE.md` for upcoming Go steps.
+
+---
+
+## 2026-12-17 — Policy Update: Local-Only Git Workflow
+
+- **Step**: Pre-Prompt 0 (Workflow constraint recorded)
+- **Summary**:
+  - Recorded strict local-only constraint: operate only within `e:\Anti-Gravity\CanYou` with local git checkpoints; no remotes, no GitHub pushes/uploads, and no interaction with the `critech` account.
+- **Files Touched**:
+  - `docs/logs/DECISIONS.md` (updated)
+  - `docs/logs/STATE.md` (updated)
+  - `docs/logs/HISTORY.md` (updated)
+- **Verification / Test Runs**:
+  - N/A (documentation-only update; no Go files exist yet).
