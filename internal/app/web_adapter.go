@@ -103,7 +103,10 @@ func (b *nodeWebBackend) StartPush(ctx context.Context, peerID, peerAddr, staged
 
 func (b *nodeWebBackend) CancelTransfer(transferID string) (model.TransferJob, bool) {
 	job, exists := b.node.Store().GetTransfer(transferID)
-	_, cancelled := b.node.CancelTransfer(transferID)
+	exit, cancelled := b.node.CancelTransfer(transferID)
+	if cancelled && exit.Err != nil {
+		b.node.logger.Warn("cancel: worker did not exit cleanly", "transfer_id", transferID, "pid", exit.PID, "err", exit.Err)
+	}
 	if !exists && !cancelled {
 		return model.TransferJob{}, false
 	}

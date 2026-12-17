@@ -357,14 +357,24 @@ func (s *Server) handlePushTransfer(w http.ResponseWriter, r *http.Request) {
 
 		switch part.FormName() {
 		case protocol.MultipartFieldPeerID:
-			b, _ := io.ReadAll(io.LimitReader(part, 1024))
-			peerID = strings.TrimSpace(string(b))
+			v, readErr := readFormValue(part)
 			_ = part.Close()
+			if readErr != nil {
+				cleanupStaged()
+				writeFormValueError(w, readErr)
+				return
+			}
+			peerID = v
 
 		case protocol.MultipartFieldPeerAddr:
-			b, _ := io.ReadAll(io.LimitReader(part, 1024))
-			peerAddr = strings.TrimSpace(string(b))
+			v, readErr := readFormValue(part)
 			_ = part.Close()
+			if readErr != nil {
+				cleanupStaged()
+				writeFormValueError(w, readErr)
+				return
+			}
+			peerAddr = v
 
 		case protocol.MultipartFieldFile:
 			if stagedPath != "" {
@@ -427,8 +437,13 @@ func (s *Server) handlePushTransfer(w http.ResponseWriter, r *http.Request) {
 			stagedRelPath = filepath.Base(destPath)
 
 		default:
-			_, _ = io.Copy(io.Discard, part)
+			_, drainErr := io.Copy(io.Discard, part)
 			_ = part.Close()
+			if drainErr != nil {
+				cleanupStaged()
+				writeFormValueError(w, drainErr)
+				return
+			}
 		}
 	}
 
@@ -545,10 +560,40 @@ func writePreEncodedSSE(w io.Writer, ev progress.Event) error {
 	return err
 }
 
+const maxFormValueBytes = 1024
+
+var errFormValueTooLong = errors.New("multipart form value too long")
+
+// readFormValue reads a small text field, rejecting values over maxFormValueBytes
+// instead of silently truncating them.
+func readFormValue(r io.Reader) (string, error) {
+	b, err := io.ReadAll(io.LimitReader(r, maxFormValueBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(b) > maxFormValueBytes {
+		return "", errFormValueTooLong
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+
+func writeFormValueError(w http.ResponseWriter, err error) {
+	var maxBytesErr *http.MaxBytesError
+	if errors.As(err, &maxBytesErr) {
+		writeAPIError(w, http.StatusRequestEntityTooLarge, "FILE_TOO_LARGE", "upload exceeds maximum allowed size")
+		return
+	}
+	writeAPIError(w, http.StatusBadRequest, "MULTIPART_READ_ERROR", err.Error())
+}
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	// The status line is already sent, so the only useful action on failure is a log line;
+	// it usually means the browser went away mid-response.
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		slog.Debug("write JSON response failed", "status", status, "err", err)
+	}
 }
 
 func writeAPIError(w http.ResponseWriter, status int, code, msg string) {

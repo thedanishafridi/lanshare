@@ -462,3 +462,47 @@ func TestDefaultMaxUploadBytesDerivesFromSecurityFileLimit(t *testing.T) {
 		t.Fatalf("upload cap exceeds the file limit by %d bytes, want only multipart overhead", over)
 	}
 }
+
+func TestReadFormValueRejectsOversizeAndSurfacesReadErrors(t *testing.T) {
+	if v, err := readFormValue(strings.NewReader("  peer-1 \n")); err != nil || v != "peer-1" {
+		t.Fatalf("readFormValue short = %q, %v", v, err)
+	}
+	if _, err := readFormValue(strings.NewReader(strings.Repeat("x", maxFormValueBytes+1))); !errors.Is(err, errFormValueTooLong) {
+		t.Fatalf("readFormValue oversize err = %v, want errFormValueTooLong", err)
+	}
+	boom := errors.New("connection reset")
+	if _, err := readFormValue(io.MultiReader(strings.NewReader("peer"), errReader{boom})); !errors.Is(err, boom) {
+		t.Fatalf("readFormValue read error = %v, want %v", err, boom)
+	}
+}
+
+type errReader struct{ err error }
+
+func (e errReader) Read([]byte) (int, error) { return 0, e.err }
+
+func TestPushRejectsOversizedPeerIDInsteadOfTruncating(t *testing.T) {
+	be := newFakeBackend(t)
+	defer be.broker.Close()
+	srv, err := NewServer(Config{Addr: "127.0.0.1:8080", AllowedPort: 8080}, be)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField(protocol.MultipartFieldPeerID, strings.Repeat("p", maxFormValueBytes+10))
+	fw, _ := mw.CreateFormFile(protocol.MultipartFieldFile, "a.txt")
+	_, _ = fw.Write([]byte("data"))
+	_ = mw.Close()
+
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/transfers/push", &buf)
+	req.Host = "127.0.0.1:8080"
+	req.Header.Set("Origin", "http://127.0.0.1:8080")
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set(security.ClientHeaderName, security.ClientHeaderValue)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("oversized peer_id status = %d, want 400 (%s)", rec.Code, rec.Body.String())
+	}
+}
