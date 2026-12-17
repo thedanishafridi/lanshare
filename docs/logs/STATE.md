@@ -1,10 +1,13 @@
 # Session State
 
-- **Active Step / Prompt**: Init (Pre-Prompt 0 — Recovery Logs Setup)
-- **Current Task**: Initialize `docs/logs/` recovery files (`STATE.md`, `DECISIONS.md`, `HISTORY.md`) and `.gitignore`
+- **Active Step / Prompt**: Prompt 0 — Pre-checks, Proposal Doc, Context, Architecture, and OS Mapping
+- **Current Task**: Run environment pre-checks and author `.gitignore`, `docs/proposal.md`, `PROJECT_CONTEXT.md`, `ARCHITECTURE.md`, and `OS_MAPPING.md` (no Go code yet)
 - **Status**: `done`
-- **Last Completed Commit**: `9453f64` (`docs: record local-only git workflow constraint`) -> next commit: `init: add STATE, DECISIONS, and HISTORY logs for recovery`
-- **Last Verified Test Command**: `gofmt -l .` (empty, exit 0; `go version go1.27.5 windows/amd64`; `go vet ./...` N/A — no Go files yet)
-- **Exact Next Action**: Start Prompt 0 strictly locally inside `e:\Anti-Gravity\CanYou`. When creating `ARCHITECTURE.md` in Prompt 0, add the session-recovery rule: *"At the end of every step or before stopping, update `docs/logs/STATE.md`, `docs/logs/DECISIONS.md` (if a decision changed), and `docs/logs/HISTORY.md` so any session can resume cleanly after power loss."*
-- **Constraints**: Local-only git checkpoints (`git init` / `git add -A` / `git commit`). Do NOT add remotes, push to GitHub, upload files, or interact with the `critech` account.
+- **Last Completed Commit**: `9fb4ad7` -> next commit: `prompt 0: prechecks, proposal doc, context, architecture, and OS mapping`
+- **Last Verified Test Command**: Pre-checks passed (`GOOS=windows`, `go1.27.5`, `CGO_ENABLED=1`, `gcc 16.2.0`, git user/email set); `gofmt -l .` empty (exit 0); `go vet ./...` N/A (no `go.mod`/Go files yet per Prompt 0 scope)
+- **Exact Next Action**: Proceed to Prompt 1 (initialize Go module and begin foundational implementation strictly locally per `ARCHITECTURE.md`).
+- **Constraints**:
+  - Local-only git checkpoints (`git init` / `git add -A` / `git commit`); never add remotes, push to GitHub, upload files, or interact with the `critech` account.
+  - Mandatory log updates at the end of every step (`docs/logs/{STATE.md,DECISIONS.md,HISTORY.md}`).
+  - Any protocol gap must update `internal/protocol` + its tests + `ARCHITECTURE.md` (no workarounds).
 - **Open Blockers / Questions**: None.

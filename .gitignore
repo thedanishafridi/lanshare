@@ -1,2 +1,11 @@
 # Ignore temporary recovery scratch files while keeping STATE.md, DECISIONS.md, and HISTORY.md tracked
 docs/logs/*.tmp
+
+# Build artifacts & binaries
+*.exe
+
+# Local node runtime data directories & transient transfer/lock files
+data*/
+*.part
+*.lock
+runtime.json

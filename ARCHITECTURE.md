@@ -1,0 +1,314 @@
+# LANShare — System Architecture (v5)
+
+This document defines the **v5 architecture** for **LANShare**, a peer-to-peer multi-process LAN file-sharing application written in Go 1.22+ for Windows (`//go:build windows` for OS-specific files) with a zero-dependency local Web UI.
+
+---
+
+## 1. Governance & Engineering Rules
+
+### 1.1 Session Recovery & Log Update Rule (Mandatory)
+At the end of every step or before stopping, update:
+- `docs/logs/STATE.md` — concise current snapshot (active prompt/step, status, last commit, last verified test command, exact next action, open blockers).
+- `docs/logs/DECISIONS.md` — append any new or changed technical/scope decision with date, rationale, and affected files.
+- `docs/logs/HISTORY.md` — append chronological work summary, files touched, verification commands, and issues/fixes.
+
+This ensures any session can resume cleanly after power loss or restart.
+
+### 1.2 Global Protocol Evolution Rule (Mandatory)
+**Any protocol gap discovered during implementation or testing MUST be resolved by updating `internal/protocol`, its unit/round-trip tests, and this `ARCHITECTURE.md` — never by introducing ad-hoc side-channel workarounds or undocumented payload hacks.**
+
+### 1.3 Local-Only Workflow Rule
+All development and git checkpoints stay strictly local inside `e:\Anti-Gravity\CanYou` (`git add -A` / `git commit` only; no remotes or external uploads).
+
+---
+
+## 2. High-Level v5 Architecture
+
+LANShare ships as a single executable (`lanshare.exe`) operating in two roles:
+
+1. **Parent Node Process** (default mode):
+   - Runs UDP broadcast discovery + manual peer list (`--peer`).
+   - Runs the non-blocking **TCP Control Server** (`--port`).
+   - Owns the OS-level **Upload Semaphore** (bounding concurrent `send`-direction workers).
+   - Owns the **Windows Job Object** and **Lifecycle Manager** (`internal/lifecycle`) for child process spawning, pipe supervision, reaping, and signal-driven clean shutdown.
+   - Manages pending incoming `PUSH_OFFER` approvals (~60s TTL), active transfer state, and persistent transfer history (`history/history.jsonl`).
+   - Serves the local **Web UI & HTTP/SSE API** (`--ui-addr`, default `127.0.0.1:8080`).
+2. **Child Worker Process** (`lanshare.exe --worker`):
+   - Spawned per transfer via self-exec (`os.Executable()` + `--worker`), placed in the parent's Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`).
+   - Receives its immutable transfer configuration as a single JSON line on **stdin pipe** (`os.Stdin`).
+   - Streams structured NDJSON status, ephemeral port, progress/speed/ETA, worker PID, SHA-256 verification, and terminal result events back to the parent on **stdout pipe** (`os.Stdout`).
+   - Performs the actual chunked TCP file I/O, OS file locking (`LockFileEx`), atomic `.part` + `fsync` + rename, and streaming SHA-256 hashing in complete process isolation.
+
+```text
++-----------------------------------------------------------------------------+
+|  Parent Process: lanshare.exe (PID P)                                       |
+|                                                                             |
+|  +-----------------+   +-------------------+   +-------------------------+  |
+|  | UDP Discovery   |   | TCP Control Srv   |   | Local Web UI / SSE API  |  |
+|  | (:discovery)    |   | (:port)           |   | (127.0.0.1:8080)        |  |
+|  +-----------------+   +---------+---------+   +------------+------------+  |
+|                                  |                          |               |
+|                        +---------v--------------------------v------------+  |
+|                        | internal/app.Node (Orchestrator & State Store)  |  |
+|                        +----+--------------------+------------------+----+  |
+|                             |                    |                  |       |
+|              +--------------v------+    +--------v--------+   +-----v----+  |
+|              | Upload Semaphore    |    | internal/worker |   | history/ |  |
+|              | (Win32 Semaphore)   |    | Supervisor      |   | jsonl    |  |
+|              +---------------------+    +--------+--------+   +----------+  |
+|                                                  |                          |
+|                              +-------------------v-------------------+      |
+|                              | internal/lifecycle (Job Object,       |      |
+|                              | Signals, Child Tracking & Reaping)    |      |
+|                              +-------------------+-------------------+      |
++--------------------------------------------------|--------------------------+
+                                                   | stdin/stdout pipes (NDJSON)
+                           +-----------------------+-----------------------+
+                           |                                               |
+            +--------------v--------------+                 +--------------v--------------+
+            | Child Worker #1 (--worker)  |                 | Child Worker #2 (--worker)  |
+            | PID W1 (in Job Object)      |                 | PID W2 (in Job Object)      |
+            | Listen :0 (Passive) or Dial |                 | Listen :0 (Passive) or Dial |
+            | LockFileEx + SHA-256 + .part|                 | LockFileEx + SHA-256 + .part|
+            +-----------------------------+                 +-----------------------------+
+```
+
+---
+
+## 3. Package Layout & Dependency Direction
+
+Dependencies flow strictly downward (no circular imports):
+
+| Package | Responsibility | Primary Owner |
+| --- | --- | --- |
+| `cmd/lanshare` | CLI flag parsing (`--port`, `--discovery-port`, `--peer`, `--data-dir`, `--name`, `--ui-addr`, `--worker`), dispatches either `worker.RunChild` (`--worker`) or `app.Node` (`Start`/`Stop`). | Shared |
+| `internal/protocol` | Wire framing, control & data message structs, UDP discovery beacon schema, constants, validation & limits. Zero business-logic dependencies. | Member 1 |
+| `internal/syncx` | OS synchronization primitives (`//go:build windows`): Win32 kernel `Semaphore` (`CreateSemaphoreW`/`WaitForSingleObject`/`ReleaseSemaphore`) and file locking (`LockFileEx`/`UnlockFileEx`). | Member 2 |
+| `internal/storage` | Safe path resolution (jailed to `shared/`, `downloads/`, `outbox/`), directory listing, `.part` temp writer, `Sync()` (`FlushFileBuffers`), atomic rename, streaming SHA-256 helper. | Member 3 |
+| `internal/history` | Thread-safe & multi-process-safe (`LockFileEx`) append/read store for `<data-dir>/history/history.jsonl`. | Member 3 |
+| `internal/discovery` | UDP broadcast announcer/listener, peer table with TTL expiry, manual `--peer` and Web UI `ip:port` peer registration. | Member 1 |
+| `internal/lifecycle` | Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), OS signal watcher (`SIGINT`/`SIGTERM`), child PID tracking, `Wait` reaping, graceful/forced child shutdown, `runtime.json` lifecycle. | Member 2 |
+| `internal/worker` | Self-exec `--worker` launcher, stdin/stdout NDJSON IPC, passive `:0` redirect listener (single-accept, source-IP verification, one-time token bound to `TransferID`, connect timeout), active dialer, send/receive chunk loops, SHA-256 verification. | Member 2 & Member 3 |
+| `internal/transport` | Parent TCP control server & client (`LIST`, `PULL_REQ`, `PUSH_OFFER`, `PUSH_ACCEPT`/`REJECT`, `REDIRECT`), connection timeouts, framing I/O. | Member 1 |
+| `internal/web` | Local HTTP server (`127.0.0.1:8080`), REST endpoints, SSE live event stream, drag-and-drop upload staging to `outbox/`, embedded/static vanilla JS assets (`web/static`). | Member 3 |
+| `internal/app` | Top-level `Node` orchestrator wiring all subsystems incrementally via `Node.Start(ctx)` and `Node.Stop(ctx)`. | Shared |
+
+---
+
+## 4. `internal/app` Incremental Wiring (`Node.Start` / `Node.Stop`)
+
+`internal/app.Node` is the single composition root. It is structured with optional/pluggable subsystem slots so each development prompt can wire one layer at a time while keeping the binary buildable and integration-testable at every commit.
+
+### 4.1 `NodeConfig`
+Populated from CLI flags:
+- `NodeID` (UUID v4 via `crypto/rand`)
+- `Name` (display name; defaults to hostname)
+- `ControlPort` (`--port`)
+- `DiscoveryPort` (`--discovery-port`)
+- `StaticPeers` (repeatable `--peer ip:port`)
+- `DataDir` (`--data-dir`)
+- `UIAddr` (`--ui-addr`, default `127.0.0.1:8080`)
+- `MaxConcurrentUploads` (upload semaphore capacity, default e.g. `3`)
+- `OfferTTL` (default `60s`)
+- `WorkerConnectTimeout` (default `15s`)
+
+### 4.2 Incremental Wiring Order in `Node.Start(ctx)`
+Each phase initializes cleanly and exposes bound addresses/state to subsequent phases:
+
+1. **Filesystem Bootstrap (`internal/storage`)**: Ensure `<data-dir>/{shared,downloads,outbox,history}` exist and are writable; clean up orphaned stale `.part` files if safe.
+2. **Lifecycle & OS Containment (`internal/lifecycle`)**: Create Windows Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, start signal listener (`SIGINT`/`SIGTERM`), initialize child process registry.
+3. **Synchronization & History (`internal/syncx`, `internal/history`)**: Initialize the Win32 upload semaphore (`maxUploads`) and open/validate `history/history.jsonl`.
+4. **Worker Supervisor (`internal/worker`)**: Bind supervisor to `lifecycle` (for Job Object assignment & reaping), upload semaphore (for `send`-direction gating), transfer state store, and `history` writer.
+5. **TCP Control Server (`internal/transport`)**: Bind TCP control listener on `:<port>` (supports `:0` in tests so actual bound port is discovered before advertising), attach handlers for `LIST_REQ`, `PULL_REQ`, `PUSH_OFFER`.
+6. **Discovery Service (`internal/discovery`)**: Register static `--peer` entries, bind UDP discovery socket on `:<discovery-port>` (when enabled), begin broadcasting beacons containing `NodeID`, `Name`, and actual bound `ControlPort`.
+7. **Web UI & SSE Server (`internal/web`)**: Bind local HTTP server on `--ui-addr` (`127.0.0.1:8080` or `127.0.0.1:0` in tests), attach read/action callbacks to `Node`.
+8. **Runtime Metadata (`runtime.json`)**: Atomically write `<data-dir>/runtime.json` with `{pid, node_id, name, control_addr, discovery_port, ui_addr, data_dir, started_at}` for CLI diagnostics and automated integration tests.
+
+### 4.3 Deterministic Reverse-Order Shutdown in `Node.Stop(ctx)`
+1. Mark node shutting down; reject new incoming offers and new HTTP transfer requests.
+2. Stop UDP discovery broadcasts/listener.
+3. Stop HTTP Web UI server (`http.Server.Shutdown`) and close SSE streams.
+4. Close TCP control listener (stop accepting new peer control sessions).
+5. Cancel pending incoming offers (sending `PUSH_REJECT` / timeout).
+6. Signal active child workers to drain/exit via `lifecycle.Shutdown(ctx)`; wait up to grace deadline, then terminate remaining workers and close the Job Object handle so **zero orphan child processes** survive.
+7. Release OS handles (semaphore, locks) and remove `<data-dir>/runtime.json`.
+
+---
+
+## 5. `internal/lifecycle` Design
+
+`internal/lifecycle` encapsulates all OS process-containment, signal handling, and reaping semantics on Windows (`//go:build windows`):
+
+- **Windows Job Object**:
+  - Created via `windows.CreateJobObject(nil, nil)`.
+  - Configured with `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` setting `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` via `windows.SetInformationJobObject`.
+  - Every spawned worker process is assigned via `windows.AssignProcessToJobObject(jobHandle, procHandle)` immediately upon start (using suspended/race-safe assignment or immediate handle assignment before work begins).
+  - Guarantees OS-enforced cleanup: even if the parent crashes or is killed (`SIGKILL`/Task Manager), Windows automatically terminates all child worker processes when the parent's Job Object handle closes.
+- **Signal Handling**:
+  - Uses `os/signal.NotifyContext` watching `os.Interrupt` (`SIGINT` / Ctrl+C) and `syscall.SIGTERM` (plus Windows console break events where applicable).
+  - Triggers `Node.Stop(shutdownCtx)` once, cleanly avoiding double-shutdown races.
+- **Child Tracking & Reaping**:
+  - Maintains a mutex-protected map of `TransferID -> *ManagedChild{PID, Cmd, Cancel, Done}`.
+  - Every spawned child has a dedicated reaper goroutine calling `cmd.Wait()` (backed by `WaitForSingleObject` + `GetExitCodeProcess` on Windows), preventing handle leaks/zombies, capturing exit codes, updating worker status if a worker dies unexpectedly without sending `DONE`, and notifying subscribers.
+  - Exposes `Kill(transferID)` (equivalent to `kill()` on a specific child) to support user-initiated cancel or timeout abort.
+- **Process Identity**:
+  - Exposes `os.Getpid()` and `os.Getppid()` (`getpid()` / `getppid()`) reported in worker IPC events and displayed in the Web UI / logs.
+
+---
+
+## 6. `internal/worker` Design
+
+`internal/worker` implements both the **Parent-side Supervisor** and the **Child-side `--worker` Runtime**.
+
+### 6.1 Worker Modes
+A worker runs in one of four explicit `(direction, role)` modes:
+1. `send` + `passive` — Serving a remote peer's `PULL_REQ` (worker listens on `:0`, waits for requester to dial with token, streams file from `shared/`). **Gated by upload semaphore.**
+2. `recv` + `passive` — Receiving a remote peer's accepted `PUSH_OFFER` (worker listens on `:0`, waits for sender to dial with token, writes `.part` -> `fsync` -> rename into `downloads/`).
+3. `send` + `active` — Sending a local file from `outbox/` to a remote peer after receiving `PUSH_ACCEPT` + `REDIRECT{port, token}` (worker dials remote data port, authenticates with token, streams file). **Gated by upload semaphore.**
+4. `recv` + `active` — Downloading a remote file after sending `PULL_REQ` and receiving `REDIRECT{port, token}` (worker dials remote data port, authenticates with token, writes `.part` -> `fsync` -> rename into `downloads/`).
+
+> **Upload Semaphore Invariant**: **Every `send`-direction worker** (both `send/passive` and `send/active`) MUST hold an upload semaphore permit for its entire active lifetime. The parent acquires the Win32 semaphore permit before spawning (with a configurable wait/context cancellation so blocked requests do not leak), and releases the permit unconditionally via `defer` when the worker exits/is reaped (or fails to spawn).
+
+### 6.2 Stdin / Stdout Anonymous Pipe IPC (NDJSON)
+- Parent creates anonymous pipes via `cmd.StdinPipe()` and `cmd.StdoutPipe()` (plus `cmd.StderrPipe()` captured for diagnostics).
+- **Parent -> Child (stdin)**: Writes one JSON `WorkerSpec` line and closes stdin:
+  ```json
+  {
+    "transfer_id": "uuid-v4",
+    "direction": "send",
+    "role": "passive",
+    "file_path": "E:\\...\\shared\\report.pdf",
+    "file_name": "report.pdf",
+    "file_size": 1048576,
+    "expected_sha256": "",
+    "token": "64-hex-char-random-token",
+    "allowed_peer_ip": "192.168.1.42",
+    "remote_addr": "",
+    "connect_timeout_ms": 15000,
+    "chunk_size": 65536
+  }
+  ```
+- **Child -> Parent (stdout)**: Streams newline-delimited JSON `WorkerEvent` records flushed immediately:
+  - `{"type":"STARTED","transfer_id":"...","pid":1234,"ppid":5678}`
+  - `{"type":"READY","transfer_id":"...","pid":1234,"listen_port":54321}` (passive workers only; parent sends `REDIRECT` upon receiving this)
+  - `{"type":"PROGRESS","transfer_id":"...","pid":1234,"bytes_transferred":262144,"total_bytes":1048576,"speed_bps":5242880,"eta_sec":0.15}` (throttled e.g. every ~150ms or on completion)
+  - `{"type":"VERIFIED","transfer_id":"...","pid":1234,"sha256":"...","verified":true}`
+  - `{"type":"DONE","transfer_id":"...","pid":1234,"bytes_transferred":1048576,"sha256":"...","final_path":"..."}`
+  - `{"type":"ERROR","transfer_id":"...","pid":1234,"code":"HASH_MISMATCH","message":"..."}`
+
+### 6.3 Passive Redirect Security Controls (Enforced in Passive Worker)
+Every passive worker listening on `0.0.0.0:0` enforces all four controls:
+1. **Connect Timeout**: `listener.SetDeadline(time.Now().Add(connectTimeout))`. If no valid connection completes authentication before the deadline, the worker closes the listener, emits `ERROR(CONNECT_TIMEOUT)`, and exits.
+2. **Source-IP Check**: On `Accept()`, extract the remote IP (`net.SplitHostPort` / `netip.Addr`). If it does not equal `allowed_peer_ip` (normalized for IPv4/IPv6 loopback/mapped forms), immediately close that rogue connection without consuming the token and keep waiting until deadline (bounded retries to prevent spin/DoS).
+3. **One-Time Token Bound to `TransferID`**: The connecting peer must send `DATA_AUTH{transfer_id, token}` within an auth deadline. Verified with constant-time comparison (`crypto/subtle.ConstantTimeCompare`). Invalid auth closes the connection immediately.
+4. **Single-Accept**: As soon as a valid, authenticated peer connects, the worker **immediately closes the TCP listener** so no second connection can ever be accepted on that ephemeral port.
+
+### 6.4 File Safety, Locking & Integrity Inside Worker
+- **Send side**: Acquires a shared OS file lock (`LockFileEx` shared read lock) on the source file, stats size (`os.File.Stat()`), streams chunks while computing streaming SHA-256 (`io.MultiWriter`), sends `TRANSFER_END{sha256, total_bytes}`, awaits `VERIFY_OK` / `VERIFY_FAIL`, unlocks and closes.
+- **Receive side**: Allocates a safe unique destination path inside `<data-dir>/downloads/`, creates `<dest>.<transferID>.part`, acquires an exclusive OS file lock (`LockFileEx` exclusive lock) on the `.part` file, writes chunks while computing streaming SHA-256, compares computed SHA-256 against `TRANSFER_END.sha256` and expected total bytes:
+  - **On match**: calls `file.Sync()` (`FlushFileBuffers` / `fsync`), unlocks & closes, atomically renames `.part` to final destination (`os.Rename`), sends `VERIFY_OK`, emits `VERIFIED` + `DONE`.
+  - **On mismatch / I/O error / disconnect**: unlocks, closes, deletes `.part` file (never leaves corrupted partial file as completed), sends `VERIFY_FAIL` if connection open, emits `ERROR(HASH_MISMATCH)`.
+
+---
+
+## 7. Wire Protocol (`internal/protocol`)
+
+### 7.1 TCP Framing Format
+All TCP control and data frames use a compact binary envelope so message boundaries are unambiguous and bounded against memory exhaustion:
+
+```text
++------------------+------------------+------------------+------------------+----------------------+
+| Magic (4 bytes)  | Version (1 byte) | Type (1 byte)    | Length (4 bytes) | Payload (N bytes)    |
+| "LNSH"           | 0x01             | uint8 MsgType    | uint32 BigEndian | JSON or Raw Chunk    |
++------------------+------------------+------------------+------------------+----------------------+
+```
+
+- **Max Control Payload Size**: `1 MiB` (prevents unbounded allocation).
+- **Max Data Chunk Size**: `256 KiB` (default `64 KiB`).
+- **Control payloads**: UTF-8 JSON objects.
+- **Data `CHUNK` payloads**: Raw binary bytes (zero base64 overhead) or `[8-byte offset][raw bytes]` when offset verification is needed; exact struct/codec lives in `internal/protocol` and is covered by round-trip & fuzz/edge tests.
+
+### 7.2 Message Types
+
+| Channel | MsgType | Direction | Payload Summary |
+| --- | --- | --- | --- |
+| Control | `LIST_REQ` | Client -> Server | `{}` |
+| Control | `LIST_RESP` | Server -> Client | `{peer_id, peer_name, files: [{name, size, mod_time}]}` |
+| Control | `PULL_REQ` | Requester -> Sender | `{transfer_id, file_name}` |
+| Control | `PUSH_OFFER` | Sender -> Receiver | `{transfer_id, sender_id, sender_name, file_name, file_size, sha256?}` |
+| Control | `PUSH_ACCEPT` | Receiver -> Sender | `{transfer_id}` (followed by `REDIRECT`) |
+| Control | `PUSH_REJECT` | Receiver -> Sender | `{transfer_id, reason}` (`USER_REJECTED` / `EXPIRED`) |
+| Control | `REDIRECT` | Passive Side -> Active Side | `{transfer_id, port, token, file_size}` |
+| Control | `ERROR` | Either | `{transfer_id?, code, message}` |
+| Data | `DATA_AUTH` | Active -> Passive Worker | `{transfer_id, token}` |
+| Data | `DATA_READY` | Passive -> Active Worker | `{transfer_id}` |
+| Data | `CHUNK` | Send Worker -> Recv Worker | Raw chunk payload |
+| Data | `TRANSFER_END` | Send Worker -> Recv Worker | `{transfer_id, total_bytes, sha256}` |
+| Data | `VERIFY_OK` | Recv Worker -> Send Worker | `{transfer_id, sha256}` |
+| Data | `VERIFY_FAIL` | Recv Worker -> Send Worker | `{transfer_id, expected_sha256, actual_sha256, reason}` |
+
+### 7.3 UDP Discovery Beacon Format
+Broadcast periodically (e.g., every 2–3s) to `255.255.255.255:<discovery-port>` (and local subnet directed broadcasts where enumerated):
+
+```json
+{
+  "magic": "LANSHARE_V1",
+  "node_id": "uuid-v4",
+  "name": "Alice-Laptop",
+  "control_port": 9000,
+  "version": 1,
+  "timestamp_unix": 1765980000
+}
+```
+
+Peers expire after a TTL (e.g. `10s` without a beacon) unless added as static/manual peers (`--peer` or Web UI manual add). Self-beacons matching local `node_id` are ignored.
+
+---
+
+## 8. Passive Redirect Transfer Flows
+
+### 8.1 PULL Flow (Peer A downloads a shared file from Peer B)
+1. **A** opens TCP control connection to **B** (`B:control_port`) and sends `PULL_REQ{transfer_id, file_name}`.
+2. **B (Parent)** validates `file_name` exists inside `B/shared/` (path-traversal safe) and reads metadata.
+3. **B (Parent)** acquires a permit from **B's Upload Semaphore** (since B is sending).
+4. **B (Parent)** generates a 32-byte random hex `token` bound to `transfer_id` and spawns `lanshare.exe --worker` (`direction=send, role=passive, allowed_peer_ip=A.IP, token=...`).
+5. **B (Worker)** binds `:0` and writes `READY{listen_port}` to stdout pipe.
+6. **B (Parent)** sends `REDIRECT{transfer_id, port, token, file_size}` to **A** over the control connection, closes the control connection, and **immediately continues accepting other control connections**.
+7. **A (Parent)** spawns its own child worker (`direction=recv, role=active, remote_addr=B.IP:port, token=...`).
+8. **A (Worker)** dials `B.IP:port`, sends `DATA_AUTH{transfer_id, token}`. **B (Worker)** validates source IP + token + `transfer_id`, closes its `:0` listener (single-accept), replies `DATA_READY`, and streams chunks + `TRANSFER_END{sha256}`.
+9. **A (Worker)** writes `.part`, verifies SHA-256, `fsync`s, atomically renames to `A/downloads/<file>`, replies `VERIFY_OK`, and exits.
+10. Both parents reap their workers via `internal/lifecycle`, append records to `history/history.jsonl`, and **B (Parent)** releases the Upload Semaphore permit.
+
+### 8.2 PUSH Flow (Peer A sends a file from `outbox/` to Peer B)
+1. User drags a file onto **B's** peer card in **A's** Web UI -> **A** stages file into `A/outbox/` (safely named).
+2. **A** opens TCP control connection to **B** and sends `PUSH_OFFER{transfer_id, sender_id, sender_name, file_name, file_size}`.
+3. **B (Parent)** registers the pending offer with a **~60s TTL** and notifies **B's Web UI** via SSE (opening the incoming-offer modal with countdown). Meanwhile, **B's control accept loop stays non-blocking** (each control session runs in its own handler goroutine).
+4. If user on **B** rejects or 60s TTL expires -> **B** sends `PUSH_REJECT{transfer_id, reason}` and closes control connection.
+5. If user on **B** clicks **Accept**:
+   - **B (Parent)** generates one-time `token` bound to `transfer_id`, spawns `lanshare.exe --worker` (`direction=recv, role=passive, allowed_peer_ip=A.IP, token=...`).
+   - **B (Worker)** binds `:0` and sends `READY{listen_port}` on stdout pipe.
+   - **B (Parent)** sends `PUSH_ACCEPT{transfer_id}` + `REDIRECT{transfer_id, port, token, file_size}` to **A** and closes control connection.
+6. **A (Parent)** receives `REDIRECT`, acquires a permit from **A's Upload Semaphore** (since A is sending!), and spawns `lanshare.exe --worker` (`direction=send, role=active, remote_addr=B.IP:port, token=...`).
+7. **A (Worker)** dials `B.IP:port`, authenticates (`DATA_AUTH`), streams chunks + `TRANSFER_END{sha256}` -> **B (Worker)** verifies SHA-256, `fsync`s, atomically renames `.part` into `B/downloads/`, replies `VERIFY_OK`.
+8. Both parents reap workers, append to `history/history.jsonl`, and **A (Parent)** releases its Upload Semaphore permit.
+
+---
+
+## 9. Local Web UI & HTTP/SSE API (`internal/web`)
+
+Bound to `--ui-addr` (default `127.0.0.1:8080`), serving embedded/static vanilla HTML, CSS, and JS with **zero external CDN links, zero external fonts, and zero build step**.
+
+### Planned Endpoints
+- `GET /` and static assets (`/app.js`, `/styles.css`) — Web UI shell.
+- `GET /api/info` — Local node identity, PID, bound TCP/UDP ports, data directory stats.
+- `GET /api/peers` — Current discovered + manual peers.
+- `POST /api/peers` — Add manual peer (`{"addr": "192.168.1.50:9000", "name": "..."}`).
+- `GET /api/peers/{id}/files` — Proxy `LIST_REQ` to peer and return shared directory listing.
+- `POST /api/transfers/pull` — Start a `PULL` download from a peer (`{peer_addr, file_name}`).
+- `POST /api/transfers/push` — Multipart upload (drag-and-drop onto peer card) staged to `outbox/`, initiating `PUSH_OFFER`.
+- `GET /api/transfers` — Active transfers (progress %, bytes, speed, ETA, SHA-256 badge, worker PID, state).
+- `POST /api/transfers/{id}/cancel` — Cancel an active transfer (terminates child worker cleanly).
+- `GET /api/offers` — Currently pending incoming `PUSH_OFFER` items with remaining TTL.
+- `POST /api/offers/{id}/accept` / `POST /api/offers/{id}/reject` — Respond to an incoming offer.
+- `GET /api/history` — Read transfer history from `history/history.jsonl`.
+- `GET /api/events` — Server-Sent Events (SSE) stream multiplexing real-time peer updates, transfer progress/PID/hash updates, incoming offer alerts, and history additions.
