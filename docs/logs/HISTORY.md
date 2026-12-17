@@ -88,3 +88,32 @@ Chronological activity log recording updates, completed steps, verification runs
 - **Issues & Notes**:
   - Strictly stayed within allowed file set; no Go files written yet.
   - Confirmed zero git remotes (`git remote -v` empty).
+
+---
+
+## 2026-12-17 — Prompt 1: Base Layout, Domain Models, State Machine, and Config
+
+- **Step**: Prompt 1
+- **Summary**:
+  - Initialized local Go module (`go.mod` -> `module lanshare`, `go 1.27.5`).
+  - Implemented `internal/model`: `Peer`, `FileEntry`, `IncomingOffer` (`DefaultOfferTTL = 60s`, `ExpiresAt`, `IsExpired`, `RemainingTTL`), `TransferJob` (stable `TransferID`, `WorkerPID`, `Transition`, `ApplyProgress`, `ProgressPercent`, `ToHistoryRecord`), `ProgressEvent` (with `WorkerPID`), `HistoryRecord`, `TransferState` finite state machine (`queued`, `awaiting_accept`, `handshaking`, `transferring`, `retrying`, `verifying`, `completed`, `failed`, `cancelled`) with strict transition validation, and RFC 4122 UUID v4 generator via `crypto/rand`.
+  - Implemented `internal/config`: `Config`, `DataDirs` (`shared/`, `downloads/`, `outbox/`, `history/`, `history.jsonl`, `runtime.json`), CLI flag parsing & validation (`--port`, `--discovery-port`, repeatable `--peer`, `--data-dir`, `--name`, `--ui-addr`, `--worker`), and `slog` factory writing to `os.Stderr` with `pid` and `ppid` on every log line.
+  - Implemented `cmd/lanshare/main.go` wiring CLI flag parsing, `DataDirs.Ensure()`, and `slog` (`pid`/`ppid`).
+  - Wrote unit tests across `internal/model/*_test.go` and `internal/config/config_test.go`.
+  - Updated `ARCHITECTURE.md` with `internal/model`, `internal/config`, and the repository directory tree.
+- **Files Touched**:
+  - `go.mod` (created)
+  - `cmd/lanshare/main.go` (created)
+  - `internal/model/uuid.go`, `internal/model/state.go`, `internal/model/model.go` (created)
+  - `internal/model/uuid_test.go`, `internal/model/state_test.go`, `internal/model/model_test.go` (created)
+  - `internal/config/config.go`, `internal/config/logger.go`, `internal/config/config_test.go` (created)
+  - `ARCHITECTURE.md` (updated)
+  - `docs/logs/STATE.md`, `docs/logs/DECISIONS.md`, `docs/logs/HISTORY.md` (updated)
+- **Verification / Test Runs**:
+  - `go test -race -v ./internal/model/... ./internal/config/...`: PASS (all model, UUID v4, offer TTL, state transition, config/data-dir, and logger tests passed with race detector).
+  - `go vet ./...`: PASS (exit 0).
+  - `gofmt -l .`: empty (exit 0).
+  - `go run ./cmd/lanshare --worker`: PASS (logged `pid` & `ppid` to stderr).
+- **Issues & Notes**:
+  - First `go test -race` run took ~95s to compile and cache the Windows CGO race runtime; subsequent runs are fast.
+  - Stayed strictly within allowed scope (`go.mod`, `cmd/lanshare`, `internal/model`, `internal/config`, `ARCHITECTURE.md`, `docs/logs/`).

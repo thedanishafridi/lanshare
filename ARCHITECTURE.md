@@ -81,7 +81,9 @@ Dependencies flow strictly downward (no circular imports):
 
 | Package | Responsibility | Primary Owner |
 | --- | --- | --- |
-| `cmd/lanshare` | CLI flag parsing (`--port`, `--discovery-port`, `--peer`, `--data-dir`, `--name`, `--ui-addr`, `--worker`), dispatches either `worker.RunChild` (`--worker`) or `app.Node` (`Start`/`Stop`). | Shared |
+| `cmd/lanshare` | CLI flag parsing (`--port`, `--discovery-port`, `--peer`, `--data-dir`, `--name`, `--ui-addr`, `--worker`), `slog` bootstrap (`pid`/`ppid` to `os.Stderr`), dispatches either `worker.RunChild` (`--worker`) or `app.Node` (`Start`/`Stop`). | Shared |
+| `internal/model` | Domain structs (`Peer`, `FileEntry`, `IncomingOffer` with ~60s TTL, `TransferJob` with stable `TransferID` & `WorkerPID`, `ProgressEvent`, `HistoryRecord`), `TransferState` finite state machine & transition validation, and `crypto/rand` RFC 4122 UUID v4 generator. | Shared |
+| `internal/config` | `Config`, `DataDirs` (`shared/`, `downloads/`, `outbox/`, `history/`), repeatable `--peer` flag parsing & validation, and `slog` logger factory writing to `os.Stderr` with `pid` and `ppid`. | Shared |
 | `internal/protocol` | Wire framing, control & data message structs, UDP discovery beacon schema, constants, validation & limits. Zero business-logic dependencies. | Member 1 |
 | `internal/syncx` | OS synchronization primitives (`//go:build windows`): Win32 kernel `Semaphore` (`CreateSemaphoreW`/`WaitForSingleObject`/`ReleaseSemaphore`) and file locking (`LockFileEx`/`UnlockFileEx`). | Member 2 |
 | `internal/storage` | Safe path resolution (jailed to `shared/`, `downloads/`, `outbox/`), directory listing, `.part` temp writer, `Sync()` (`FlushFileBuffers`), atomic rename, streaming SHA-256 helper. | Member 3 |
@@ -92,6 +94,48 @@ Dependencies flow strictly downward (no circular imports):
 | `internal/transport` | Parent TCP control server & client (`LIST`, `PULL_REQ`, `PUSH_OFFER`, `PUSH_ACCEPT`/`REJECT`, `REDIRECT`), connection timeouts, framing I/O. | Member 1 |
 | `internal/web` | Local HTTP server (`127.0.0.1:8080`), REST endpoints, SSE live event stream, drag-and-drop upload staging to `outbox/`, embedded/static vanilla JS assets (`web/static`). | Member 3 |
 | `internal/app` | Top-level `Node` orchestrator wiring all subsystems incrementally via `Node.Start(ctx)` and `Node.Stop(ctx)`. | Shared |
+
+### 3.1 Repository Directory Tree
+
+```text
+.
+├── .gitignore
+├── go.mod
+├── PROJECT_CONTEXT.md
+├── ARCHITECTURE.md
+├── OS_MAPPING.md
+├── docs/
+│   ├── proposal.md
+│   └── logs/
+│       ├── STATE.md
+│       ├── DECISIONS.md
+│       └── HISTORY.md
+├── cmd/
+│   └── lanshare/
+│       └── main.go               # CLI entrypoint & slog (pid/ppid) bootstrap
+└── internal/
+    ├── model/
+    │   ├── model.go              # Peer, FileEntry, IncomingOffer, TransferJob, ProgressEvent, HistoryRecord
+    │   ├── state.go              # TransferState enum & allowed transition validation
+    │   ├── uuid.go               # crypto/rand RFC 4122 UUID v4 generator
+    │   ├── model_test.go
+    │   ├── state_test.go
+    │   └── uuid_test.go
+    ├── config/
+    │   ├── config.go             # Config, DataDirs ({shared,downloads,outbox,history}), flag parsing/validation
+    │   ├── logger.go             # slog factory writing to os.Stderr with pid & ppid
+    │   └── config_test.go
+    ├── protocol/                 # (Upcoming) Framed TCP & UDP wire codecs
+    ├── syncx/                    # (Upcoming) Win32 Semaphore & LockFileEx (//go:build windows)
+    ├── storage/                  # (Upcoming) Jailed file ops, .part + fsync + atomic rename, SHA-256
+    ├── history/                  # (Upcoming) Locked history/history.jsonl store
+    ├── discovery/                # (Upcoming) UDP broadcast discovery & manual peer table
+    ├── lifecycle/                # (Upcoming) Windows Job Object, signals, child reaping, runtime.json
+    ├── worker/                   # (Upcoming) Self-exec --worker runtime, stdin/stdout NDJSON IPC, passive redirect
+    ├── transport/                # (Upcoming) Non-blocking TCP control server & client
+    ├── web/                      # (Upcoming) Local HTTP/SSE server & offline vanilla JS UI
+    └── app/                      # (Upcoming) Node.Start / Node.Stop incremental wiring
+```
 
 ---
 

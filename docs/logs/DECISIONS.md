@@ -37,3 +37,17 @@ Append-only record of key technical and scope choices so context is not re-debat
   - Enforce the Global Protocol Evolution Rule: any protocol gap found later MUST update `internal/protocol` + its tests + `ARCHITECTURE.md` rather than using workarounds.
 - **Rationale**: Faithfully implements all 10 proposal objectives and 9 OS concepts natively on Windows while keeping the parent control plane non-blocking, child workers leak-free via Windows Job Objects, and protocol behavior strictly tested and documented.
 - **Files Affected**: `.gitignore`, `docs/proposal.md`, `PROJECT_CONTEXT.md`, `ARCHITECTURE.md`, `OS_MAPPING.md`, `docs/logs/STATE.md`, `docs/logs/HISTORY.md`
+
+---
+
+## 2026-12-17 — Prompt 1: Local Go Module, Transfer State Machine, and Stderr Structured Logging
+
+- **Date**: 2026-12-17
+- **Topic**: Go module path, `TransferState` transitions, UUID v4 helper, and `slog` stderr convention
+- **Decision**:
+  - Initialized local Go module as `module lanshare` (no remote GitHub module path).
+  - Defined `TransferState` finite state machine (`queued`, `awaiting_accept`, `handshaking`, `transferring`, `retrying`, `verifying`, `completed`, `failed`, `cancelled`) requiring transfers to pass through `verifying` before reaching `completed`, disallowing transitions out of terminal states (`completed`, `failed`, `cancelled`), and tracking `WorkerPID` on both `TransferJob` and `ProgressEvent`.
+  - Implemented RFC 4122 UUID v4 generation directly using `crypto/rand` in `internal/model/uuid.go`.
+  - Configured `internal/config.NewLogger` to write structured `slog` logs strictly to `os.Stderr` with `pid` and `ppid` attached on every line so `os.Stdout` remains clean for child worker NDJSON IPC pipes.
+- **Rationale**: Keeps module naming strictly local, enforces mandatory SHA-256 verification at the domain model level, avoids third-party UUID dependencies, and prevents log output from corrupting child-to-parent stdout pipes.
+- **Files Affected**: `go.mod`, `cmd/lanshare/main.go`, `internal/model/*`, `internal/config/*`, `ARCHITECTURE.md`
