@@ -1,0 +1,3 @@
+# Keep LF in the working tree on Windows too, so gofmt -l does not flag every file.
+* text=auto eol=lf
+*.exe binary
