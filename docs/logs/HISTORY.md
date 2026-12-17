@@ -117,3 +117,27 @@ Chronological activity log recording updates, completed steps, verification runs
 - **Issues & Notes**:
   - First `go test -race` run took ~95s to compile and cache the Windows CGO race runtime; subsequent runs are fast.
   - Stayed strictly within allowed scope (`go.mod`, `cmd/lanshare`, `internal/model`, `internal/config`, `ARCHITECTURE.md`, `docs/logs/`).
+
+---
+
+## 2026-12-17 — Prompt 2: Wire Protocol, IPC Envelopes, HTTP/SSE Contracts, and Sequence Diagrams
+
+- **Step**: Prompt 2
+- **Summary**:
+  - Implemented `internal/protocol/discovery.go`: `DiscoveryBeacon` (`PeerID`, `Name`, `TCPPort`, `Version`, `TimestampUnix`; rejects unknown fields such as `http_port`) + strict `EncodeBeacon`/`DecodeBeacon`.
+  - Implemented `internal/protocol/frame.go` and `internal/protocol/messages.go`: binary TCP framing (`LNSH` magic, version, 13 message types `HELLO`..`ERR`, bounded length), `FileMeta` (`Name`, `RelPath`, `Size`, `ModTimeUnix`, `SHA256`), `Offset` on `PULL_REQ` and `ACCEPT`, one-time `Token` bound to `TransferID`, binary `CHUNK` offset+data codec, and `GenerateToken()`.
+  - Implemented `internal/protocol/ipc.go`: NDJSON stdin/stdout `ParentCommand` (`run` with `role`/`direction` and `cancel`) and `WorkerEvent` (`listening`, `progress`, `completed`, `failed`) with strict validation.
+  - Implemented `internal/protocol/http.go`: local HTTP route constants & request/response contracts plus `FormatSSE`/`ParseSSE` for all 6 SSE event types (`snapshot`, `peers`, `offer`, `progress`, `transfer_done`, `history`).
+  - Wrote comprehensive tests in `internal/protocol/protocol_test.go` covering round-trip encode/decode, truncated header/payload frames, invalid magic/version/message types, oversized frames, and malformed JSON.
+  - Updated `ARCHITECTURE.md` to align all protocol/IPC/HTTP specs with `internal/protocol` and added Pull & Push Mermaid `sequenceDiagram`s.
+- **Files Touched**:
+  - `internal/protocol/discovery.go`, `internal/protocol/frame.go`, `internal/protocol/messages.go`, `internal/protocol/ipc.go`, `internal/protocol/http.go`, `internal/protocol/protocol_test.go` (created)
+  - `ARCHITECTURE.md` (updated)
+  - `docs/logs/STATE.md`, `docs/logs/DECISIONS.md`, `docs/logs/HISTORY.md` (updated)
+- **Verification / Test Runs**:
+  - `go test -race ./internal/protocol/...`: PASS
+  - `go vet ./...`: PASS
+  - `gofmt -l .`: empty (formatted `internal/protocol/http.go` with `gofmt -w`)
+- **Issues & Notes**:
+  - `gofmt -l .` initially flagged struct tag alignment in `internal/protocol/http.go`; fixed via `gofmt -w ./internal/protocol` and re-verified.
+  - Stayed strictly within allowed scope (`internal/protocol`, `ARCHITECTURE.md`, `docs/logs/`).

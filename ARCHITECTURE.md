@@ -125,7 +125,13 @@ Dependencies flow strictly downward (no circular imports):
     │   ├── config.go             # Config, DataDirs ({shared,downloads,outbox,history}), flag parsing/validation
     │   ├── logger.go             # slog factory writing to os.Stderr with pid & ppid
     │   └── config_test.go
-    ├── protocol/                 # (Upcoming) Framed TCP & UDP wire codecs
+    ├── protocol/
+    │   ├── discovery.go          # UDP DiscoveryBeacon (PeerID, Name, TCPPort, Version, TimestampUnix)
+    │   ├── frame.go              # Binary TCP framing (LNSH magic, version, MsgType, length, CHUNK codec, token gen)
+    │   ├── messages.go           # Wire payloads (HELLO..ERR, FileMeta, Offset on PULL_REQ/ACCEPT)
+    │   ├── ipc.go                # NDJSON stdin/stdout ParentCommand (run/cancel) & WorkerEvent (listening/progress/completed/failed)
+    │   ├── http.go               # Local HTTP routes & SSE contracts (snapshot/peers/offer/progress/transfer_done/history)
+    │   └── protocol_test.go      # Round-trip, truncation, invalid type, malformed JSON tests
     ├── syncx/                    # (Upcoming) Win32 Semaphore & LockFileEx (//go:build windows)
     ├── storage/                  # (Upcoming) Jailed file ops, .part + fsync + atomic rename, SHA-256
     ├── history/                  # (Upcoming) Locked history/history.jsonl store
@@ -205,60 +211,59 @@ Each phase initializes cleanly and exposes bound addresses/state to subsequent p
 `internal/worker` implements both the **Parent-side Supervisor** and the **Child-side `--worker` Runtime**.
 
 ### 6.1 Worker Modes
-A worker runs in one of four explicit `(direction, role)` modes:
-1. `send` + `passive` — Serving a remote peer's `PULL_REQ` (worker listens on `:0`, waits for requester to dial with token, streams file from `shared/`). **Gated by upload semaphore.**
-2. `recv` + `passive` — Receiving a remote peer's accepted `PUSH_OFFER` (worker listens on `:0`, waits for sender to dial with token, writes `.part` -> `fsync` -> rename into `downloads/`).
-3. `send` + `active` — Sending a local file from `outbox/` to a remote peer after receiving `PUSH_ACCEPT` + `REDIRECT{port, token}` (worker dials remote data port, authenticates with token, streams file). **Gated by upload semaphore.**
-4. `recv` + `active` — Downloading a remote file after sending `PULL_REQ` and receiving `REDIRECT{port, token}` (worker dials remote data port, authenticates with token, writes `.part` -> `fsync` -> rename into `downloads/`).
+A worker runs in one of four explicit `(direction, role)` modes defined in `internal/protocol/ipc.go`:
+1. `direction="send"`, `role="listen"` — Serving a remote peer's `PULL_REQ` (worker listens on `:0`, emits `listening{port}`, waits for requester to dial with `TOKEN_AUTH`, streams file from `shared/` starting at `offset`). **Gated by upload semaphore.**
+2. `direction="receive"`, `role="listen"` — Receiving a remote peer's accepted `PUSH_OFFER` (worker listens on `:0`, emits `listening{port}`, waits for sender to dial with `TOKEN_AUTH`, writes `.part` from `offset` -> `fsync` -> rename into `downloads/`).
+3. `direction="send"`, `role="dial"` — Sending a local file from `outbox/` to a remote peer after receiving `ACCEPT{offset}` + `REDIRECT{port, token}` (worker dials remote data port, authenticates with `TOKEN_AUTH`, streams from `offset`). **Gated by upload semaphore.**
+4. `direction="receive"`, `role="dial"` — Downloading a remote file after sending `PULL_REQ{offset}` and receiving `REDIRECT{port, token}` (worker dials remote data port, authenticates with `TOKEN_AUTH`, writes `.part` from `offset` -> `fsync` -> rename into `downloads/`).
 
-> **Upload Semaphore Invariant**: **Every `send`-direction worker** (both `send/passive` and `send/active`) MUST hold an upload semaphore permit for its entire active lifetime. The parent acquires the Win32 semaphore permit before spawning (with a configurable wait/context cancellation so blocked requests do not leak), and releases the permit unconditionally via `defer` when the worker exits/is reaped (or fails to spawn).
+> **Upload Semaphore Invariant**: **Every `send`-direction worker** (both `send/listen` and `send/dial`) MUST hold an upload semaphore permit for its entire active lifetime. The parent acquires the Win32 semaphore permit before spawning (with a configurable wait/context cancellation so blocked requests do not leak), and releases the permit unconditionally via `defer` when the worker exits/is reaped (or fails to spawn).
 
 ### 6.2 Stdin / Stdout Anonymous Pipe IPC (NDJSON)
-- Parent creates anonymous pipes via `cmd.StdinPipe()` and `cmd.StdoutPipe()` (plus `cmd.StderrPipe()` captured for diagnostics).
-- **Parent -> Child (stdin)**: Writes one JSON `WorkerSpec` line and closes stdin:
-  ```json
-  {
-    "transfer_id": "uuid-v4",
-    "direction": "send",
-    "role": "passive",
-    "file_path": "E:\\...\\shared\\report.pdf",
-    "file_name": "report.pdf",
-    "file_size": 1048576,
-    "expected_sha256": "",
-    "token": "64-hex-char-random-token",
-    "allowed_peer_ip": "192.168.1.42",
-    "remote_addr": "",
-    "connect_timeout_ms": 15000,
-    "chunk_size": 65536
-  }
-  ```
-- **Child -> Parent (stdout)**: Streams newline-delimited JSON `WorkerEvent` records flushed immediately:
-  - `{"type":"STARTED","transfer_id":"...","pid":1234,"ppid":5678}`
-  - `{"type":"READY","transfer_id":"...","pid":1234,"listen_port":54321}` (passive workers only; parent sends `REDIRECT` upon receiving this)
-  - `{"type":"PROGRESS","transfer_id":"...","pid":1234,"bytes_transferred":262144,"total_bytes":1048576,"speed_bps":5242880,"eta_sec":0.15}` (throttled e.g. every ~150ms or on completion)
-  - `{"type":"VERIFIED","transfer_id":"...","pid":1234,"sha256":"...","verified":true}`
-  - `{"type":"DONE","transfer_id":"...","pid":1234,"bytes_transferred":1048576,"sha256":"...","final_path":"..."}`
-  - `{"type":"ERROR","transfer_id":"...","pid":1234,"code":"HASH_MISMATCH","message":"..."}`
+- Parent creates anonymous pipes via `cmd.StdinPipe()` and `cmd.StdoutPipe()` (plus `cmd.StderrPipe()` captured for diagnostics; worker logs go strictly to `os.Stderr`).
+- **Parent -> Child (stdin)** (`protocol.ParentCommand`):
+  - `run`:
+    ```json
+    {
+      "type": "run",
+      "role": "listen",
+      "direction": "send",
+      "transfer_id": "uuid-v4",
+      "offset": 0,
+      "peer_addr": "192.168.1.42:9000",
+      "token": "64-hex-char-random-token",
+      "file_rel_path": "docs/report.pdf",
+      "size": 1048576,
+      "mod_time_unix": 1765980100,
+      "expected_sha256": ""
+    }
+    ```
+  - `cancel`: `{"type":"cancel","transfer_id":"uuid-v4"}`
+- **Child -> Parent (stdout)** (`protocol.WorkerEvent`):
+  - `listening`: `{"type":"listening","transfer_id":"...","worker_pid":1234,"port":54321}` (listen-role workers only; parent sends `REDIRECT{port, token}` upon receiving this)
+  - `progress`: `{"type":"progress","transfer_id":"...","worker_pid":1234,"bytes_done":262144,"total_bytes":1048576,"speed_bps":5242880,"eta_seconds":0.15}`
+  - `completed`: `{"type":"completed","transfer_id":"...","worker_pid":1234,"sha256":"...","bytes_done":1048576,"total_bytes":1048576}`
+  - `failed`: `{"type":"failed","transfer_id":"...","worker_pid":1234,"error":"..."}`
 
-### 6.3 Passive Redirect Security Controls (Enforced in Passive Worker)
-Every passive worker listening on `0.0.0.0:0` enforces all four controls:
-1. **Connect Timeout**: `listener.SetDeadline(time.Now().Add(connectTimeout))`. If no valid connection completes authentication before the deadline, the worker closes the listener, emits `ERROR(CONNECT_TIMEOUT)`, and exits.
-2. **Source-IP Check**: On `Accept()`, extract the remote IP (`net.SplitHostPort` / `netip.Addr`). If it does not equal `allowed_peer_ip` (normalized for IPv4/IPv6 loopback/mapped forms), immediately close that rogue connection without consuming the token and keep waiting until deadline (bounded retries to prevent spin/DoS).
-3. **One-Time Token Bound to `TransferID`**: The connecting peer must send `DATA_AUTH{transfer_id, token}` within an auth deadline. Verified with constant-time comparison (`crypto/subtle.ConstantTimeCompare`). Invalid auth closes the connection immediately.
+### 6.3 Passive Redirect Security Controls (Enforced in `listen` Worker)
+Every `listen`-role worker binding `0.0.0.0:0` enforces all four controls:
+1. **Connect Timeout**: `listener.SetDeadline(time.Now().Add(connectTimeout))`. If no valid connection completes authentication before the deadline, the worker closes the listener, emits `failed`, and exits.
+2. **Source-IP Check**: On `Accept()`, extract the remote IP (`net.SplitHostPort` / `netip.Addr`). If it does not equal the control peer IP from `peer_addr` (normalized for IPv4/IPv6 mapped forms), immediately close the rogue connection without consuming the token and continue waiting until deadline (bounded retries).
+3. **One-Time Token Bound to `TransferID`**: The connecting peer must send `TOKEN_AUTH{transfer_id, token}` within an auth deadline. Verified with constant-time comparison (`crypto/subtle.ConstantTimeCompare`). Invalid auth returns `ERR` and closes the connection.
 4. **Single-Accept**: As soon as a valid, authenticated peer connects, the worker **immediately closes the TCP listener** so no second connection can ever be accepted on that ephemeral port.
 
 ### 6.4 File Safety, Locking & Integrity Inside Worker
-- **Send side**: Acquires a shared OS file lock (`LockFileEx` shared read lock) on the source file, stats size (`os.File.Stat()`), streams chunks while computing streaming SHA-256 (`io.MultiWriter`), sends `TRANSFER_END{sha256, total_bytes}`, awaits `VERIFY_OK` / `VERIFY_FAIL`, unlocks and closes.
-- **Receive side**: Allocates a safe unique destination path inside `<data-dir>/downloads/`, creates `<dest>.<transferID>.part`, acquires an exclusive OS file lock (`LockFileEx` exclusive lock) on the `.part` file, writes chunks while computing streaming SHA-256, compares computed SHA-256 against `TRANSFER_END.sha256` and expected total bytes:
-  - **On match**: calls `file.Sync()` (`FlushFileBuffers` / `fsync`), unlocks & closes, atomically renames `.part` to final destination (`os.Rename`), sends `VERIFY_OK`, emits `VERIFIED` + `DONE`.
-  - **On mismatch / I/O error / disconnect**: unlocks, closes, deletes `.part` file (never leaves corrupted partial file as completed), sends `VERIFY_FAIL` if connection open, emits `ERROR(HASH_MISMATCH)`.
+- **Send side**: Acquires a shared OS file lock (`LockFileEx`) on the source file, seeks to `offset` (`lseek`), streams `CHUNK` frames while computing full-file SHA-256, sends `HASH_REPORT{transfer_id, sha256, total_bytes}`, awaits `ACK{ok: true}` (or `ERR`), unlocks and closes.
+- **Receive side**: Owns the `.part` file in `<data-dir>/downloads/` and chooses `offset` (sent on `PULL_REQ` or `ACCEPT`), acquires an exclusive OS file lock (`LockFileEx`) on `<dest>.<transferID>.part`, writes `CHUNK` frames, verifies computed SHA-256 against `HASH_REPORT.sha256` and total bytes:
+  - **On match**: calls `file.Sync()` (`FlushFileBuffers` / `fsync`), unlocks & closes, atomically renames `.part` to final destination (`os.Rename`), sends `ACK{ok: true}`, emits `completed{sha256}`.
+  - **On mismatch / I/O error / disconnect**: unlocks, closes, deletes corrupted `.part` file on hash mismatch, sends `ERR`, emits `failed{error}`.
 
 ---
 
 ## 7. Wire Protocol (`internal/protocol`)
 
 ### 7.1 TCP Framing Format
-All TCP control and data frames use a compact binary envelope so message boundaries are unambiguous and bounded against memory exhaustion:
+All TCP control and data frames use a compact 10-byte binary header so message boundaries are unambiguous and bounded against memory exhaustion:
 
 ```text
 +------------------+------------------+------------------+------------------+----------------------+
@@ -267,74 +272,140 @@ All TCP control and data frames use a compact binary envelope so message boundar
 +------------------+------------------+------------------+------------------+----------------------+
 ```
 
-- **Max Control Payload Size**: `1 MiB` (prevents unbounded allocation).
-- **Max Data Chunk Size**: `256 KiB` (default `64 KiB`).
-- **Control payloads**: UTF-8 JSON objects.
-- **Data `CHUNK` payloads**: Raw binary bytes (zero base64 overhead) or `[8-byte offset][raw bytes]` when offset verification is needed; exact struct/codec lives in `internal/protocol` and is covered by round-trip & fuzz/edge tests.
+- **Max Control Payload Size**: `1 MiB` (`MaxControlPayloadSize`).
+- **Max Data Chunk Frame Size**: `1 MiB + 8 bytes` (`MaxChunkPayloadSize`; default chunk size `64 KiB`).
+- **Control & metadata payloads**: Strict UTF-8 JSON objects (unknown fields and trailing garbage rejected).
+- **Data `CHUNK` payload**: `[8-byte BigEndian uint64 Offset][raw chunk bytes]` (zero base64 overhead).
+- **File Metadata (`FileMeta`)**: `{name, rel_path, size, mod_time_unix, sha256?}`.
 
 ### 7.2 Message Types
 
-| Channel | MsgType | Direction | Payload Summary |
-| --- | --- | --- | --- |
-| Control | `LIST_REQ` | Client -> Server | `{}` |
-| Control | `LIST_RESP` | Server -> Client | `{peer_id, peer_name, files: [{name, size, mod_time}]}` |
-| Control | `PULL_REQ` | Requester -> Sender | `{transfer_id, file_name}` |
-| Control | `PUSH_OFFER` | Sender -> Receiver | `{transfer_id, sender_id, sender_name, file_name, file_size, sha256?}` |
-| Control | `PUSH_ACCEPT` | Receiver -> Sender | `{transfer_id}` (followed by `REDIRECT`) |
-| Control | `PUSH_REJECT` | Receiver -> Sender | `{transfer_id, reason}` (`USER_REJECTED` / `EXPIRED`) |
-| Control | `REDIRECT` | Passive Side -> Active Side | `{transfer_id, port, token, file_size}` |
-| Control | `ERROR` | Either | `{transfer_id?, code, message}` |
-| Data | `DATA_AUTH` | Active -> Passive Worker | `{transfer_id, token}` |
-| Data | `DATA_READY` | Passive -> Active Worker | `{transfer_id}` |
-| Data | `CHUNK` | Send Worker -> Recv Worker | Raw chunk payload |
-| Data | `TRANSFER_END` | Send Worker -> Recv Worker | `{transfer_id, total_bytes, sha256}` |
-| Data | `VERIFY_OK` | Recv Worker -> Send Worker | `{transfer_id, sha256}` |
-| Data | `VERIFY_FAIL` | Recv Worker -> Send Worker | `{transfer_id, expected_sha256, actual_sha256, reason}` |
+| Channel | MsgType | ID | Direction | Payload Summary |
+| --- | --- | --- | --- | --- |
+| Control | `HELLO` | 1 | Both | `{peer_id, name, tcp_port, version}` |
+| Control | `LIST_REQ` | 2 | Client -> Server | `{}` |
+| Control | `LIST_RESP` | 3 | Server -> Client | `{peer_id, peer_name, files: [FileMeta]}` |
+| Control | `PULL_REQ` | 4 | Receiver -> Sender | `{transfer_id, rel_path, offset}` (receiver owns `.part` and picks `offset`) |
+| Control | `PUSH_OFFER` | 5 | Sender -> Receiver | `{transfer_id, sender_id, sender_name, file: FileMeta, ttl_seconds}` |
+| Control | `ACCEPT` | 6 | Receiver -> Sender | `{transfer_id, offset}` (receiver owns `.part` and picks `offset`) |
+| Control | `REJECT` | 7 | Receiver -> Sender | `{transfer_id, reason}` (`USER_REJECTED` / `EXPIRED`) |
+| Control | `REDIRECT` | 8 | Passive -> Active | `{transfer_id, port, token, offset?, file?}` (one-time token bound to `TransferID`) |
+| Data | `TOKEN_AUTH` | 9 | Dial -> Listen Worker | `{transfer_id, token}` |
+| Data | `CHUNK` | 10 | Send -> Receive Worker | Binary `[8-byte offset][raw bytes]` |
+| Data | `HASH_REPORT` | 11 | Send -> Receive Worker | `{transfer_id, sha256, total_bytes}` |
+| Data | `ACK` | 12 | Worker -> Worker | `{transfer_id, ok, message?}` (confirms `TOKEN_AUTH` & `HASH_REPORT`) |
+| Both | `ERR` | 13 | Either | `{transfer_id?, code, message}` |
 
 ### 7.3 UDP Discovery Beacon Format
-Broadcast periodically (e.g., every 2–3s) to `255.255.255.255:<discovery-port>` (and local subnet directed broadcasts where enumerated):
+Broadcast periodically (e.g., every 2–3s) to `255.255.255.255:<discovery-port>` (no `http_port` field — the local Web UI is loopback-only):
 
 ```json
 {
-  "magic": "LANSHARE_V1",
-  "node_id": "uuid-v4",
+  "peer_id": "uuid-v4",
   "name": "Alice-Laptop",
-  "control_port": 9000,
+  "tcp_port": 9000,
   "version": 1,
   "timestamp_unix": 1765980000
 }
 ```
 
-Peers expire after a TTL (e.g. `10s` without a beacon) unless added as static/manual peers (`--peer` or Web UI manual add). Self-beacons matching local `node_id` are ignored.
+Peers expire after a TTL (e.g. `10s` without a beacon) unless added as static/manual peers (`--peer` or Web UI manual add). Self-beacons matching local `peer_id` are ignored.
 
 ---
 
 ## 8. Passive Redirect Transfer Flows
 
-### 8.1 PULL Flow (Peer A downloads a shared file from Peer B)
-1. **A** opens TCP control connection to **B** (`B:control_port`) and sends `PULL_REQ{transfer_id, file_name}`.
-2. **B (Parent)** validates `file_name` exists inside `B/shared/` (path-traversal safe) and reads metadata.
-3. **B (Parent)** acquires a permit from **B's Upload Semaphore** (since B is sending).
-4. **B (Parent)** generates a 32-byte random hex `token` bound to `transfer_id` and spawns `lanshare.exe --worker` (`direction=send, role=passive, allowed_peer_ip=A.IP, token=...`).
-5. **B (Worker)** binds `:0` and writes `READY{listen_port}` to stdout pipe.
-6. **B (Parent)** sends `REDIRECT{transfer_id, port, token, file_size}` to **A** over the control connection, closes the control connection, and **immediately continues accepting other control connections**.
-7. **A (Parent)** spawns its own child worker (`direction=recv, role=active, remote_addr=B.IP:port, token=...`).
-8. **A (Worker)** dials `B.IP:port`, sends `DATA_AUTH{transfer_id, token}`. **B (Worker)** validates source IP + token + `transfer_id`, closes its `:0` listener (single-accept), replies `DATA_READY`, and streams chunks + `TRANSFER_END{sha256}`.
-9. **A (Worker)** writes `.part`, verifies SHA-256, `fsync`s, atomically renames to `A/downloads/<file>`, replies `VERIFY_OK`, and exits.
-10. Both parents reap their workers via `internal/lifecycle`, append records to `history/history.jsonl`, and **B (Parent)** releases the Upload Semaphore permit.
+### 8.1 PULL Flow (Peer A downloads from Peer B)
 
-### 8.2 PUSH Flow (Peer A sends a file from `outbox/` to Peer B)
-1. User drags a file onto **B's** peer card in **A's** Web UI -> **A** stages file into `A/outbox/` (safely named).
-2. **A** opens TCP control connection to **B** and sends `PUSH_OFFER{transfer_id, sender_id, sender_name, file_name, file_size}`.
-3. **B (Parent)** registers the pending offer with a **~60s TTL** and notifies **B's Web UI** via SSE (opening the incoming-offer modal with countdown). Meanwhile, **B's control accept loop stays non-blocking** (each control session runs in its own handler goroutine).
-4. If user on **B** rejects or 60s TTL expires -> **B** sends `PUSH_REJECT{transfer_id, reason}` and closes control connection.
-5. If user on **B** clicks **Accept**:
-   - **B (Parent)** generates one-time `token` bound to `transfer_id`, spawns `lanshare.exe --worker` (`direction=recv, role=passive, allowed_peer_ip=A.IP, token=...`).
-   - **B (Worker)** binds `:0` and sends `READY{listen_port}` on stdout pipe.
-   - **B (Parent)** sends `PUSH_ACCEPT{transfer_id}` + `REDIRECT{transfer_id, port, token, file_size}` to **A** and closes control connection.
-6. **A (Parent)** receives `REDIRECT`, acquires a permit from **A's Upload Semaphore** (since A is sending!), and spawns `lanshare.exe --worker` (`direction=send, role=active, remote_addr=B.IP:port, token=...`).
-7. **A (Worker)** dials `B.IP:port`, authenticates (`DATA_AUTH`), streams chunks + `TRANSFER_END{sha256}` -> **B (Worker)** verifies SHA-256, `fsync`s, atomically renames `.part` into `B/downloads/`, replies `VERIFY_OK`.
-8. Both parents reap workers, append to `history/history.jsonl`, and **A (Parent)** releases its Upload Semaphore permit.
+```mermaid
+sequenceDiagram
+    participant AP as Peer A (Parent)
+    participant AW as Peer A (Worker: dial/receive)
+    participant BP as Peer B (Parent)
+    participant BW as Peer B (Worker: listen/send)
+
+    Note over AP: Checks local .part file to choose Offset
+    AP->>BP: TCP Control Connect + HELLO{peer_id, name, tcp_port, version}
+    BP-->>AP: HELLO{peer_id, name, tcp_port, version}
+    AP->>BP: PULL_REQ{transfer_id, rel_path, offset}
+
+    Note over BP: Validates shared/ rel_path<br/>Acquires Upload Semaphore permit
+    BP->>BW: Spawn --worker + stdin IPC run{role:listen, direction:send, transfer_id, offset, peer_addr:A.IP, token}
+    BW-->>BP: stdout IPC listening{port:ephemeral, worker_pid}
+    BP-->>AP: REDIRECT{transfer_id, port, token, offset, file}
+    Note over BP: Closes control conn; immediately accepts new clients
+
+    AP->>AW: Spawn --worker + stdin IPC run{role:dial, direction:receive, transfer_id, offset, peer_addr:B.IP:port, token}
+    AW->>BW: TCP Data Connect to B.IP:port
+    Note over BW: Peer IP Check (remote IP == A.IP)
+    AW->>BW: TOKEN_AUTH{transfer_id, token}
+    Note over BW: Constant-time verify Token + TransferID<br/>Single-Accept: close :0 listener immediately
+    BW-->>AW: ACK{transfer_id, ok:true}
+
+    loop Streaming Chunks from Offset
+        BW->>AW: CHUNK[offset, raw bytes]
+        BW-->>BP: stdout IPC progress{worker_pid, bytes_done, total_bytes}
+        AW-->>AP: stdout IPC progress{worker_pid, bytes_done, total_bytes}
+    end
+
+    BW->>AW: HASH_REPORT{transfer_id, sha256, total_bytes}
+    Note over AW: Verifies SHA-256; fsync(.part) + atomic rename to downloads/
+    AW-->>BW: ACK{transfer_id, ok:true}
+    AW-->>AP: stdout IPC completed{sha256}
+    BW-->>BP: stdout IPC completed{sha256}
+    Note over BP: Reaps BW via cmd.Wait(); releases Upload Semaphore permit
+    Note over AP: Reaps AW via cmd.Wait(); appends history.jsonl
+```
+
+### 8.2 PUSH Flow (Peer A sends staged `outbox/` file to Peer B)
+
+```mermaid
+sequenceDiagram
+    participant AP as Peer A (Parent)
+    participant AW as Peer A (Worker: dial/send)
+    participant BP as Peer B (Parent)
+    participant BW as Peer B (Worker: listen/receive)
+
+    Note over AP: Stages dropped file in outbox/
+    AP->>BP: TCP Control Connect + HELLO{peer_id, name, tcp_port, version}
+    BP-->>AP: HELLO{peer_id, name, tcp_port, version}
+    AP->>BP: PUSH_OFFER{transfer_id, sender_id, sender_name, file, ttl_seconds:60}
+
+    Note over BP: Registers IncomingOffer (~60s TTL)<br/>Broadcasts SSE "offer" to Web UI modal<br/>(Control accept loop remains non-blocking)
+
+    alt User Rejects or 60s TTL Expires
+        BP-->>AP: REJECT{transfer_id, reason:USER_REJECTED|EXPIRED}
+    else User Accepts before TTL
+        Note over BP: Checks local .part file to choose Offset
+        BP->>BW: Spawn --worker + stdin IPC run{role:listen, direction:receive, transfer_id, offset, peer_addr:A.IP, token}
+        BW-->>BP: stdout IPC listening{port:ephemeral, worker_pid}
+        BP-->>AP: ACCEPT{transfer_id, offset}
+        BP-->>AP: REDIRECT{transfer_id, port, token, offset, file}
+        Note over BP: Closes control conn; continues accepting new clients
+
+        Note over AP: Acquires Upload Semaphore permit (send direction)
+        AP->>AW: Spawn --worker + stdin IPC run{role:dial, direction:send, transfer_id, offset, peer_addr:B.IP:port, token}
+        AW->>BW: TCP Data Connect to B.IP:port
+        Note over BW: Peer IP Check (remote IP == A.IP)
+        AW->>BW: TOKEN_AUTH{transfer_id, token}
+        Note over BW: Constant-time verify Token + TransferID<br/>Single-Accept: close :0 listener immediately
+        BW-->>AW: ACK{transfer_id, ok:true}
+
+        loop Streaming Chunks from Offset
+            AW->>BW: CHUNK[offset, raw bytes]
+            AW-->>AP: stdout IPC progress{worker_pid, bytes_done, total_bytes}
+            BW-->>BP: stdout IPC progress{worker_pid, bytes_done, total_bytes}
+        end
+
+        AW->>BW: HASH_REPORT{transfer_id, sha256, total_bytes}
+        Note over BW: Verifies SHA-256; fsync(.part) + atomic rename to downloads/
+        BW-->>AW: ACK{transfer_id, ok:true}
+        AW-->>AP: stdout IPC completed{sha256}
+        BW-->>BP: stdout IPC completed{sha256}
+        Note over AP: Reaps AW via cmd.Wait(); releases Upload Semaphore permit
+        Note over BP: Reaps BW via cmd.Wait(); appends history.jsonl
+    end
+```
 
 ---
 
@@ -342,17 +413,22 @@ Peers expire after a TTL (e.g. `10s` without a beacon) unless added as static/ma
 
 Bound to `--ui-addr` (default `127.0.0.1:8080`), serving embedded/static vanilla HTML, CSS, and JS with **zero external CDN links, zero external fonts, and zero build step**.
 
-### Planned Endpoints
-- `GET /` and static assets (`/app.js`, `/styles.css`) — Web UI shell.
-- `GET /api/info` — Local node identity, PID, bound TCP/UDP ports, data directory stats.
+### Authoritative Endpoints (`internal/protocol/http.go`)
+- `GET /` and static assets (`/app.js`, `/styles.css`) — Offline Web UI shell.
+- `GET /api/state` — Complete local node snapshot (node ID, name, PID/PPID, ports, peers, pending offers, active transfers, history).
 - `GET /api/peers` — Current discovered + manual peers.
 - `POST /api/peers` — Add manual peer (`{"addr": "192.168.1.50:9000", "name": "..."}`).
-- `GET /api/peers/{id}/files` — Proxy `LIST_REQ` to peer and return shared directory listing.
-- `POST /api/transfers/pull` — Start a `PULL` download from a peer (`{peer_addr, file_name}`).
-- `POST /api/transfers/push` — Multipart upload (drag-and-drop onto peer card) staged to `outbox/`, initiating `PUSH_OFFER`.
-- `GET /api/transfers` — Active transfers (progress %, bytes, speed, ETA, SHA-256 badge, worker PID, state).
-- `POST /api/transfers/{id}/cancel` — Cancel an active transfer (terminates child worker cleanly).
-- `GET /api/offers` — Currently pending incoming `PUSH_OFFER` items with remaining TTL.
-- `POST /api/offers/{id}/accept` / `POST /api/offers/{id}/reject` — Respond to an incoming offer.
+- `GET /api/peers/{id}/files` — Proxy `LIST_REQ` to peer and return shared directory listing (`FileMeta[]`).
+- `GET /api/offers` — Currently pending incoming `PUSH_OFFER` items with `ExpiresAt` (~60s TTL).
+- `POST /api/offers/{id}/accept` / `POST /api/offers/{id}/reject` — Accept or reject a pending incoming offer.
+- `POST /api/transfers/pull` — Start a `PULL` download from a peer (`{peer_id?, peer_addr?, rel_path}`).
+- `POST /api/transfers/push` — Multipart upload (`file`, `peer_id`/`peer_addr`) staged to `outbox/`, initiating `PUSH_OFFER`.
+- `POST /api/transfers/{id}/cancel` — Cancel an active transfer (sends IPC `cancel` / terminates child worker cleanly).
 - `GET /api/history` — Read transfer history from `history/history.jsonl`.
-- `GET /api/events` — Server-Sent Events (SSE) stream multiplexing real-time peer updates, transfer progress/PID/hash updates, incoming offer alerts, and history additions.
+- `GET /api/events` — Server-Sent Events (SSE) stream emitting event types:
+  - `snapshot` — Full `StateResponse` on connect/resync
+  - `peers` — Updated peer table (`PeersResponse`)
+  - `offer` — Incoming/updated `IncomingOffer`
+  - `progress` — Live `ProgressEvent` (bytes, speed, ETA, `worker_pid`, state)
+  - `transfer_done` — Terminal transfer update (`completed` / `failed` / `cancelled`)
+  - `history` — Updated transfer history (`HistoryResponse`)

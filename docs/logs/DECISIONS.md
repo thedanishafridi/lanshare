@@ -51,3 +51,18 @@ Append-only record of key technical and scope choices so context is not re-debat
   - Configured `internal/config.NewLogger` to write structured `slog` logs strictly to `os.Stderr` with `pid` and `ppid` attached on every line so `os.Stdout` remains clean for child worker NDJSON IPC pipes.
 - **Rationale**: Keeps module naming strictly local, enforces mandatory SHA-256 verification at the domain model level, avoids third-party UUID dependencies, and prevents log output from corrupting child-to-parent stdout pipes.
 - **Files Affected**: `go.mod`, `cmd/lanshare/main.go`, `internal/model/*`, `internal/config/*`, `ARCHITECTURE.md`
+
+---
+
+## 2026-12-17 — Prompt 2: Authoritative Wire, IPC, and HTTP/SSE Protocol Contracts
+
+- **Date**: 2026-12-17
+- **Topic**: Finalized UDP beacon, TCP framing & message types, receiver-chosen resume `Offset`, NDJSON worker IPC, and HTTP/SSE contracts
+- **Decision**:
+  - Standardized UDP `DiscoveryBeacon` fields to `{peer_id, name, tcp_port, version, timestamp_unix}` (strictly rejecting unknown fields including `http_port`).
+  - Standardized 13 TCP frame message types (`HELLO`, `LIST_REQ`, `LIST_RESP`, `PULL_REQ`, `PUSH_OFFER`, `ACCEPT`, `REJECT`, `REDIRECT`, `TOKEN_AUTH`, `CHUNK`, `HASH_REPORT`, `ACK`, `ERR`) with `LNSH` magic, version `1`, big-endian length cap, binary `[8-byte offset][bytes]` `CHUNK` payload, `Offset` carried on `PULL_REQ` and `ACCEPT` (receiver owns `.part`), and one-time `Token` bound to `TransferID`.
+  - Standardized stdin/stdout NDJSON worker IPC (`ParentCommand`: `run` with `role: listen|dial` and `direction: send|receive`, and `cancel`; `WorkerEvent`: `listening`, `progress`, `completed`, `failed`).
+  - Standardized local HTTP routes (`/api/state`, `/api/peers`, `/api/peers/{id}/files`, `/api/offers`, `/api/offers/{id}/accept|reject`, `/api/transfers/pull|push`, `/api/transfers/{id}/cancel`, `/api/history`, `/api/events`) and SSE event types (`snapshot`, `peers`, `offer`, `progress`, `transfer_done`, `history`).
+  - Updated `ARCHITECTURE.md` with Pull and Push Mermaid sequence diagrams matching `internal/protocol` (following the Global Protocol Evolution Rule).
+- **Rationale**: Single source of truth across networking, worker process supervision, and Web UI layers eliminates schema drift and enforces strict decoding against malformed/truncated inputs.
+- **Files Affected**: `internal/protocol/*`, `ARCHITECTURE.md`, `docs/logs/{STATE.md,DECISIONS.md,HISTORY.md}`
