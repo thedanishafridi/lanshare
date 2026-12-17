@@ -68,11 +68,7 @@ func (b *nodeWebBackend) ListPeerFiles(ctx context.Context, peerID string) (prot
 	if resp.PeerName == "" {
 		resp.PeerName = resolvedName
 	}
-	return protocol.PeerFilesResponse{
-		PeerID:   resp.PeerID,
-		PeerName: resp.PeerName,
-		Files:    resp.Files,
-	}, nil
+	return protocol.PeerFilesResponse(resp), nil
 }
 
 func (b *nodeWebBackend) OffersSnapshot() []model.IncomingOffer {
