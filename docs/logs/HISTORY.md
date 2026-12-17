@@ -166,3 +166,29 @@ Chronological activity log recording updates, completed steps, verification runs
 - **Issues & Notes**:
   - Real Windows NTFS junction testing (`mklink /J`) revealed that Go 1.27's `filepath.EvalSymlinks` does not follow NTFS mount-point junctions (`IO_REPARSE_TAG_MOUNT_POINT`), while `os.Readlink` does. Added `expandLinksAndJunctions` using `os.Readlink` ahead of `filepath.EvalSymlinks` and updated `ListSharedFiles` to guard junctions as well as symlinks; all tests subsequently passed with `-race`.
   - Stayed strictly within allowed scope (`internal/security`, `ARCHITECTURE.md`, `docs/logs/`).
+
+---
+
+## 2026-12-17 — Prompt 4: Storage, Dedicated LockFileEx Lock Files, Part Metadata, fsync, and History
+
+- **Step**: Prompt 4
+- **Summary**:
+  - Added `golang.org/x/sys` (`v0.51.0`) to `go.mod` / `go.sum`.
+  - Implemented `internal/storage/lock_windows.go` (`//go:build windows`): `AcquireFileLock`, `FileLock.Unlock`, `LockPathFor`, and `RetrySharingViolation` using `windows.LockFileEx` / `windows.UnlockFileEx` strictly against dedicated `<name>.lock` and `history/history.lock` files.
+  - Implemented `internal/storage/indexer.go`: `SharedIndexer` scanning `shared/` lazily without pre-hashing, caching SHA-256 by `(relPath, size, modTimeUnix)` with invalidation on size/mtime change.
+  - Implemented `internal/storage/part.go`: `PartStore` & `PartWriter` managing `.part` + `.meta.json` (`TransferID`, `Size`, `ModTimeUnix`, `BytesWritten`) guarded by `<file>.lock`, validating resume metadata, seeking to `Offset`, calling `f.Sync()`, closing handles before `os.Rename`, retrying brief Windows sharing violations, and atomically renaming only after SHA-256 verification.
+  - Implemented `internal/storage/history.go`: `HistoryStore` persisting `completed`, `failed`, and `cancelled` records to `history/history.jsonl` guarded by `history/history.lock`.
+  - Wrote unit and two-process contention tests in `internal/storage/storage_test.go` (including `TestTwoProcessLockContention` + `TestHelperProcess`).
+  - Updated `ARCHITECTURE.md`, `OS_MAPPING.md`, and `docs/logs/`.
+- **Files Touched**:
+  - `go.mod`, `go.sum` (updated / created)
+  - `internal/storage/lock_windows.go`, `internal/storage/indexer.go`, `internal/storage/part.go`, `internal/storage/history.go`, `internal/storage/storage_test.go` (created)
+  - `ARCHITECTURE.md`, `OS_MAPPING.md` (updated)
+  - `docs/logs/STATE.md`, `docs/logs/DECISIONS.md`, `docs/logs/HISTORY.md` (updated)
+- **Verification / Test Runs**:
+  - `go test -race ./internal/storage/...`: PASS (including `TestTwoProcessLockContention` via `TestHelperProcess`)
+  - `go vet ./...`: PASS
+  - `gofmt -l .`: empty
+- **Issues & Notes**:
+  - Preserved caller's sanitized filename casing (`origName`) on `PartWriter` so NTFS conflict-rename produces `Notes (1).TXT` rather than inheriting the existing file's on-disk casing from `EvalSymlinks`.
+  - Stayed strictly within allowed scope (`go.mod`, `go.sum`, `internal/storage`, `ARCHITECTURE.md`, `OS_MAPPING.md`, `docs/logs/`).

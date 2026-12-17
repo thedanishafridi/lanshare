@@ -79,3 +79,18 @@ Append-only record of key technical and scope choices so context is not re-debat
   - Enforce loopback `Host`, loopback `Origin` (when present), and `X-LANShare-Client: 1` strictly on mutating `POST` requests (exempting `GET` / `EventSource`).
 - **Rationale**: On Go 1.23+ (verified on Go 1.27.5 on Windows), `filepath.EvalSymlinks` does not follow NTFS directory junctions (`IO_REPARSE_TAG_MOUNT_POINT`), whereas `os.Readlink` resolves them. Combining `os.Readlink` expansion with `filepath.EvalSymlinks` closes a real Windows junction-escape bypass.
 - **Files Affected**: `internal/security/*`, `ARCHITECTURE.md`, `docs/logs/{STATE.md,DECISIONS.md,HISTORY.md}`
+
+---
+
+## 2026-12-17 — Prompt 4: Dedicated `.lock` Files via `windows.LockFileEx`, Lazy Hashing, and `.meta.json` Resume Sidecar
+
+- **Date**: 2026-12-17
+- **Topic**: Windows `LockFileEx` dedicated lock-file convention, lazy SHA-256 caching, `.part` + `.meta.json` staging, and `history.jsonl` store
+- **Decision**:
+  - Added `golang.org/x/sys/windows` (`v0.51.0`) as the sole justified OS dependency in `go.mod` / `go.sum`.
+  - ALWAYS lock dedicated `<name>.lock` files (and `history/history.lock` for `history/history.jsonl`) via `windows.LockFileEx`/`UnlockFileEx` in `internal/storage/lock_windows.go` (`//go:build windows`), NEVER locking `.part` or target data files directly.
+  - Implemented `SharedIndexer` with lazy SHA-256 computation cached by `(relPath, size, modTimeUnix)` and automatic invalidation on size/mtime changes.
+  - Implemented `.part` + `.meta.json` (`TransferID`, `Size`, `ModTimeUnix`, `BytesWritten`) staging with strict resume metadata validation, `f.Sync()` before handle close, strict handle close before `os.Rename`, and brief Windows sharing-violation retries on rename/remove.
+  - Placed `HistoryStore` inside `internal/storage/history.go` guarded by `history/history.lock`.
+- **Rationale**: On Windows, locking a data or `.part` file directly causes sharing/lock violations on concurrent reads and `os.Rename`. Dedicated `.lock` sidecar files + closing file handles prior to atomic rename eliminate Windows sharing failures while preserving true cross-process OS mutual exclusion.
+- **Files Affected**: `go.mod`, `go.sum`, `internal/storage/*`, `ARCHITECTURE.md`, `OS_MAPPING.md`, `docs/logs/{STATE.md,DECISIONS.md,HISTORY.md}`

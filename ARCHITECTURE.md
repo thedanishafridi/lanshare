@@ -86,9 +86,8 @@ Dependencies flow strictly downward (no circular imports):
 | `internal/config` | `Config`, `DataDirs` (`shared/`, `downloads/`, `outbox/`, `history/`), repeatable `--peer` flag parsing & validation, and `slog` logger factory writing to `os.Stderr` with `pid` and `ppid`. | Shared |
 | `internal/protocol` | Wire framing, control & data message structs, UDP discovery beacon schema, constants, validation & limits. Zero business-logic dependencies. | Member 1 |
 | `internal/security` | Windows-safe path jailing (`EvalSymlinks` + nearest-ancestor containment), relative-path-only listing sanitizer, Windows filename/reserved-name validation & sanitization, max file size & NTFS case-insensitive conflict policy (`rename`/`overwrite`/`reject`), and local HTTP `Host`/`Origin`/`X-LANShare-Client: 1` middleware. | Shared |
-| `internal/syncx` | OS synchronization primitives (`//go:build windows`): Win32 kernel `Semaphore` (`CreateSemaphoreW`/`WaitForSingleObject`/`ReleaseSemaphore`) and file locking (`LockFileEx`/`UnlockFileEx`). | Member 2 |
-| `internal/storage` | Safe path resolution (jailed to `shared/`, `downloads/`, `outbox/`), directory listing, `.part` temp writer, `Sync()` (`FlushFileBuffers`), atomic rename, streaming SHA-256 helper. | Member 3 |
-| `internal/history` | Thread-safe & multi-process-safe (`LockFileEx`) append/read store for `<data-dir>/history/history.jsonl`. | Member 3 |
+| `internal/syncx` | OS synchronization primitives (`//go:build windows`): Win32 kernel counting `Semaphore` (`CreateSemaphoreW`/`WaitForSingleObject`/`ReleaseSemaphore`) gating concurrent `send`-direction workers. | Member 2 |
+| `internal/storage` | Dedicated `.lock` file manager (`windows.LockFileEx`/`UnlockFileEx` in `//go:build windows`, NEVER locking `.part` or target data files directly), `SharedIndexer` with lazy SHA-256 caching keyed by `(relPath, size, modTimeUnix)`, `.part` + `.meta.json` staging with `f.Sync()`, handle-close-before-rename, sharing-violation retries, and `history/history.jsonl` store guarded by `history/history.lock`. | Member 3 & Member 2 |
 | `internal/discovery` | UDP broadcast announcer/listener, peer table with TTL expiry, manual `--peer` and Web UI `ip:port` peer registration. | Member 1 |
 | `internal/lifecycle` | Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), OS signal watcher (`SIGINT`/`SIGTERM`), child PID tracking, `Wait` reaping, graceful/forced child shutdown, `runtime.json` lifecycle. | Member 2 |
 | `internal/worker` | Self-exec `--worker` launcher, stdin/stdout NDJSON IPC, passive `:0` redirect listener (single-accept, source-IP verification, one-time token bound to `TransferID`, connect timeout), active dialer, send/receive chunk loops, SHA-256 verification. | Member 2 & Member 3 |
@@ -140,9 +139,13 @@ Dependencies flow strictly downward (no circular imports):
     │   ├── listing.go            # Relative-path-only LIST_RESP / /api/peers/{id}/files sanitizer & ListSharedFiles
     │   ├── http.go               # Loopback Host/Origin validation & X-LANShare-Client: 1 POST-only middleware
     │   └── security_test.go      # Traversal, junction/symlink, listing, reserved name, NTFS collision, HTTP tests
-    ├── syncx/                    # (Upcoming) Win32 Semaphore & LockFileEx (//go:build windows)
-    ├── storage/                  # (Upcoming) Jailed file ops, .part + fsync + atomic rename, SHA-256
-    ├── history/                  # (Upcoming) Locked history/history.jsonl store
+    ├── syncx/                    # (Upcoming) Win32 Upload Semaphore (//go:build windows)
+    ├── storage/
+    │   ├── lock_windows.go       # Dedicated <name>.lock / history.lock manager via windows.LockFileEx/UnlockFileEx + sharing-violation retries (//go:build windows)
+    │   ├── indexer.go            # SharedIndexer (shared/) with lazy SHA-256 cache keyed by (relPath, size, modTimeUnix)
+    │   ├── part.go               # .part + .meta.json staging, resume metadata validation, f.Sync(), close-before-rename atomic commit
+    │   ├── history.go            # history/history.jsonl append/read store guarded by history/history.lock
+    │   └── storage_test.go       # Lazy cache, resume mismatch, fsync/rename, history, and 2-process LockFileEx contention tests
     ├── discovery/                # (Upcoming) UDP broadcast discovery & manual peer table
     ├── lifecycle/                # (Upcoming) Windows Job Object, signals, child reaping, runtime.json
     ├── worker/                   # (Upcoming) Self-exec --worker runtime, stdin/stdout NDJSON IPC, passive redirect
@@ -261,10 +264,11 @@ Every `listen`-role worker binding `0.0.0.0:0` enforces all four controls:
 4. **Single-Accept**: As soon as a valid, authenticated peer connects, the worker **immediately closes the TCP listener** so no second connection can ever be accepted on that ephemeral port.
 
 ### 6.4 File Safety, Locking & Integrity Inside Worker
-- **Send side**: Acquires a shared OS file lock (`LockFileEx`) on the source file, seeks to `offset` (`lseek`), streams `CHUNK` frames while computing full-file SHA-256, sends `HASH_REPORT{transfer_id, sha256, total_bytes}`, awaits `ACK{ok: true}` (or `ERR`), unlocks and closes.
-- **Receive side**: Owns the `.part` file in `<data-dir>/downloads/` and chooses `offset` (sent on `PULL_REQ` or `ACCEPT`), acquires an exclusive OS file lock (`LockFileEx`) on `<dest>.<transferID>.part`, writes `CHUNK` frames, verifies computed SHA-256 against `HASH_REPORT.sha256` and total bytes:
-  - **On match**: calls `file.Sync()` (`FlushFileBuffers` / `fsync`), unlocks & closes, atomically renames `.part` to final destination (`os.Rename`), sends `ACK{ok: true}`, emits `completed{sha256}`.
-  - **On mismatch / I/O error / disconnect**: unlocks, closes, deletes corrupted `.part` file on hash mismatch, sends `ERR`, emits `failed{error}`.
+- **Dedicated `.lock` File Rule (Windows-safe)**: LANShare ALWAYS acquires `windows.LockFileEx`/`UnlockFileEx` on a dedicated `<name>.lock` sidecar (and `history/history.lock` for history), NEVER on the `.part` or target data file itself, avoiding Windows lock/sharing violations on readers, writers, and `os.Rename`.
+- **Send side**: Reads from `shared/` (or `outbox/`) via `SharedIndexer` / `security.ResolveSafeFilePath`, seeks to `offset` (`lseek`), streams `CHUNK` frames while computing full-file SHA-256, sends `HASH_REPORT{transfer_id, sha256, total_bytes}`, awaits `ACK{ok: true}` (or `ERR`), and closes.
+- **Receive side**: Owns `<dest>.part` + `<dest>.meta.json` (`TransferID`, `Size`, `ModTimeUnix`, `BytesWritten`) inside `<data-dir>/downloads/` guarded by `<dest>.lock`. Validates `(TransferID, Size, ModTimeUnix)` before resuming at `offset`, seeks to `offset`, writes `CHUNK` frames, verifies computed SHA-256 against `HASH_REPORT.sha256` and total bytes:
+  - **On match**: calls `f.Sync()` (`FlushFileBuffers` / `fsync`), closes the `.part` handle strictly BEFORE `os.Rename`, atomically renames `.part` to final destination (with NTFS conflict policy and brief Windows sharing-violation retries), removes `.meta.json`, unlocks `<dest>.lock`, sends `ACK{ok: true}`, emits `completed{sha256}`.
+  - **On mismatch / I/O error / disconnect**: closes `.part` handle, deletes `.part` + `.meta.json` on hash mismatch/cancel (or preserves them after `f.Sync()` on transient disconnect for verified resume), unlocks `<dest>.lock`, sends `ERR`, emits `failed{error}`.
 
 ---
 
