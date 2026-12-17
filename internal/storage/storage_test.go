@@ -219,6 +219,67 @@ func TestPartStoreResumeAndMetadataMismatchRejection(t *testing.T) {
 	}
 }
 
+// Lock files must live in <data-dir>/.locks, never next to the user's downloaded files.
+func TestPartStoreLockFilesStayOutOfDownloads(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	downloads := filepath.Join(root, "downloads")
+	payload := []byte("lecture notes")
+	w, err := NewPartStore(downloads).OpenPart(ctx, PartOpenOptions{
+		FileName:    "lecture-notes.pdf",
+		TransferID:  model.MustNewUUID(),
+		Size:        int64(len(payload)),
+		ModTimeUnix: 1765981234,
+	})
+	if err != nil {
+		t.Fatalf("OpenPart: %v", err)
+	}
+	if err := w.WriteChunk(ctx, 0, payload); err != nil {
+		t.Fatalf("WriteChunk: %v", err)
+	}
+	lockPath := w.LockPath()
+	if _, _, err := w.Commit(ctx, sha256Hex(payload)); err != nil {
+		t.Fatalf("Commit: %v", err)
+	}
+
+	if want := filepath.Join(root, LocksDirName); filepath.Dir(lockPath) != want {
+		t.Fatalf("lock file dir = %q, want %q", filepath.Dir(lockPath), want)
+	}
+	if _, err := os.Stat(lockPath); err != nil {
+		t.Fatalf("expected lock file at %q: %v", lockPath, err)
+	}
+	entries, err := os.ReadDir(downloads)
+	if err != nil {
+		t.Fatalf("read downloads: %v", err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".lock") {
+			t.Fatalf("lock file %q landed in downloads/", e.Name())
+		}
+	}
+	if len(entries) != 1 || entries[0].Name() != "lecture-notes.pdf" {
+		t.Fatalf("downloads/ should hold only the final file, got %v", entries)
+	}
+}
+
+func TestLockPathForIsStableCaseInsensitiveAndIdempotent(t *testing.T) {
+	a := LockPathFor(filepath.Join("data", "downloads", "Report.PDF"))
+	b := LockPathFor(filepath.Join("data", "downloads", "report.pdf"))
+	c := LockPathFor(filepath.Join("data", "downloads", "other.pdf"))
+	if a != b {
+		t.Fatalf("lock path must ignore case (NTFS is case-insensitive): %q vs %q", a, b)
+	}
+	if a == c {
+		t.Fatal("different files must get different lock files")
+	}
+	if want := filepath.Join("data", LocksDirName); filepath.Dir(a) != want {
+		t.Fatalf("lock dir = %q, want %q", filepath.Dir(a), want)
+	}
+	if LockPathFor(a) != a {
+		t.Fatalf("LockPathFor must leave an existing .lock path unchanged: %q", LockPathFor(a))
+	}
+}
+
 func TestPartStoreHashMismatchAndConflictRename(t *testing.T) {
 	ctx := context.Background()
 	downloads := filepath.Join(t.TempDir(), "downloads")

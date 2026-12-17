@@ -22,7 +22,7 @@ Explain each row with [os-mapping.md](os-mapping.md):
 | --- | --- | --- | --- |
 | Process creation and exec | `fork()`, `execve()` | Self-exec `lanshare.exe --worker` via `os/exec` (`CREATE_NEW_PROCESS_GROUP`) | Member 2 |
 | Process identity and reaping | `getpid()`, `getppid()`, `waitpid()` | `os.Getpid()`/`os.Getppid()` on every `slog` and IPC event; a `cmd.Wait()` reaper that classifies non-zero exits as retryable | Member 2 |
-| Process synchronization | `sem_open/wait/post`, `flock()` | `SendSemaphore` (named Win32 semaphore object, `Local\lanshare-send-<peerID>`) gating every `send` worker, plus `windows.LockFileEx`/`UnlockFileEx` on dedicated `<name>.lock` and `history.lock` files | Member 2 |
+| Process synchronization | `sem_open/wait/post`, `flock()` | `SendSemaphore` (named Win32 semaphore object, `Local\lanshare-send-<peerID>`) gating every `send` worker, plus `windows.LockFileEx`/`UnlockFileEx` on dedicated lock files (hashed names in `<data-dir>/.locks/`, plus `history.lock`) | Member 2 |
 | IPC | `pipe()` | Anonymous stdin/stdout NDJSON pipes (`run`/`cancel` in, `listening`/`progress`/`completed`/`failed` out), `slog` on stderr only | Member 2 |
 | Signals and containment | `sigaction()`, `kill()` | `lifecycle.WatchSignals` (Ctrl+C, `SIGTERM`), ordered `Coordinator.Shutdown`, `cancel` then `Process.Kill()`, and a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` | Member 2 |
 | Network communication | TCP and UDP sockets | Framed TCP (`LNSH` header, 13 message types, passive `:0` `REDIRECT{port, token}` with peer-IP check and single accept) and `SO_REUSEADDR` UDP broadcast discovery | Member 1 |

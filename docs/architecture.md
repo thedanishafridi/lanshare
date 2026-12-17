@@ -149,7 +149,7 @@ Dependencies flow strictly downward (no circular imports):
     │   ├── supervisor_windows.go # os/exec CREATE_NEW_PROCESS_GROUP spawner, NDJSON stdin/stdout, stderr slog, graceful cancel + Kill escalation, cmd.Wait reaper
     │   └── ipc_test.go           # TestHelperProcess tests (stdout/stderr split, graceful stop, kill escalation, Job Object/EOF, non-zero exit)
     ├── storage/
-    │   ├── lock_windows.go       # Dedicated <name>.lock / history.lock manager via windows.LockFileEx/UnlockFileEx + sharing-violation retries (//go:build windows)
+    │   ├── lock_windows.go       # Dedicated .locks/<hash>.lock / history.lock manager via windows.LockFileEx/UnlockFileEx + sharing-violation retries (//go:build windows)
     │   ├── indexer.go            # SharedIndexer (shared/) with lazy SHA-256 cache keyed by (relPath, size, modTimeUnix)
     │   ├── part.go               # .part + .meta.json staging, resume metadata validation, f.Sync(), close-before-rename atomic commit
     │   ├── history.go            # history/history.jsonl append/read store guarded by history/history.lock
@@ -166,7 +166,7 @@ Dependencies flow strictly downward (no circular imports):
     │   ├── shutdown.go           # signal.NotifyContext + sync.WaitGroup ordered graceful shutdown Coordinator with pid/ppid slog
     │   └── lifecycle_test.go     # Ordered shutdown, idempotency, and pid/ppid log verification tests
     ├── transfer/
-    │   ├── stream.go             # SendFile & ReceiveFile (SetDeadline, io.TeeReader SHA-256, .part/.meta.json/.lock, HASH_REPORT/ACK/ERR)
+    │   ├── stream.go             # SendFile & ReceiveFile (SetDeadline, io.TeeReader SHA-256, .part/.meta.json/.locks/<hash>.lock, HASH_REPORT/ACK/ERR)
     │   ├── control.go            # ExchangeHello (HELLO) and RequestFileList/ServeListResponse (LIST_REQ/LIST_RESP via security)
     │   ├── offer.go              # SendPushOffer & HandlePushOffer (PUSH_OFFER -> ACCEPT/REJECT, TTL & control-drop monitor)
     │   ├── retry.go              # RetryPolicy (exponential backoff + jitter), SeedSHA256Prefix, and .part/.meta.json resume validation
@@ -301,15 +301,15 @@ Every `listen`-role worker binding `0.0.0.0:0` enforces all four controls:
 4. **Single-Accept**: As soon as a valid, authenticated peer connects, the worker **immediately closes the TCP listener** so no second connection can ever be accepted on that ephemeral port.
 
 ### 6.4 File Safety, Locking & Integrity Inside Worker
-- **Dedicated `.lock` File Rule (Windows-safe)**: LANShare ALWAYS acquires `windows.LockFileEx`/`UnlockFileEx` on a dedicated `<name>.lock` sidecar (and `history/history.lock` for history), NEVER on the `.part` or target data file itself, avoiding Windows lock/sharing violations on readers, writers, and `os.Rename`.
+- **Dedicated `.lock` File Rule (Windows-safe)**: LANShare ALWAYS acquires `windows.LockFileEx`/`UnlockFileEx` on a dedicated `.lock` file (and `history/history.lock` for history), NEVER on the `.part` or target data file itself, avoiding Windows lock/sharing violations on readers, writers, and `os.Rename`. Per-file lock files live in `<data-dir>/.locks/` under a name hashed from the target path (`<sha256-prefix>.lock`), so they never appear next to the user's files in `downloads/` or `outbox/`.
 - **Send side**: Reads from `shared/` (or `outbox/`) via `SharedIndexer` / `security.ResolveSafeFilePath`, seeks to `offset` (`lseek`), streams `CHUNK` frames while computing full-file SHA-256, sends `HASH_REPORT{transfer_id, sha256, total_bytes}`, awaits `ACK{ok: true}` (or `ERR`), and closes.
-- **Receive side**: Owns `<dest>.part` + `<dest>.meta.json` (`TransferID`, `Size`, `ModTimeUnix`, `BytesWritten`) inside `<data-dir>/downloads/` guarded by `<dest>.lock`. Validates `(TransferID, Size, ModTimeUnix)` before resuming at `offset`, seeks to `offset`, writes `CHUNK` frames, verifies computed SHA-256 against `HASH_REPORT.sha256` and total bytes:
-  - **On match**: calls `f.Sync()` (`FlushFileBuffers` / `fsync`), closes the `.part` handle strictly BEFORE `os.Rename`, atomically renames `.part` to final destination (with NTFS conflict policy and brief Windows sharing-violation retries), removes `.meta.json`, unlocks `<dest>.lock`, sends `ACK{ok: true}`, emits `completed{sha256}`.
-  - **On mismatch / I/O error / disconnect**: closes `.part` handle, deletes `.part` + `.meta.json` on hash mismatch/cancel (or preserves them after `f.Sync()` on transient disconnect for verified resume), unlocks `<dest>.lock`, sends `ERR`, emits `failed{error}`.
+- **Receive side**: Owns `<dest>.part` + `<dest>.meta.json` (`TransferID`, `Size`, `ModTimeUnix`, `BytesWritten`) inside `<data-dir>/downloads/` guarded by a hashed lock file in `<data-dir>/.locks/`. Validates `(TransferID, Size, ModTimeUnix)` before resuming at `offset`, seeks to `offset`, writes `CHUNK` frames, verifies computed SHA-256 against `HASH_REPORT.sha256` and total bytes:
+  - **On match**: calls `f.Sync()` (`FlushFileBuffers` / `fsync`), closes the `.part` handle strictly BEFORE `os.Rename`, atomically renames `.part` to final destination (with NTFS conflict policy and brief Windows sharing-violation retries), removes `.meta.json`, unlocks the file lock, sends `ACK{ok: true}`, emits `completed{sha256}`.
+  - **On mismatch / I/O error / disconnect**: closes `.part` handle, deletes `.part` + `.meta.json` on hash mismatch/cancel (or preserves them after `f.Sync()` on transient disconnect for verified resume), unlocks the file lock, sends `ERR`, emits `failed{error}`.
 
 ### 6.5 Resumable Transfers & Parent-Owned Retry (`internal/transfer/retry.go`, `supervisor.go`)
 - **Single-Attempt Workers / Parent-Owned Retry**: Each `--worker` child executes exactly one attempt. The **parent supervisor** owns retry decisions, keeps `TransferID` stable across retries, applies exponential backoff with jitter (`RetryPolicy`), and drives `retrying -> handshaking -> transferring / failed` transitions (preventing double retries).
-- **Verified Resume & Prefix SHA-256 Seeding**: Before resuming (`offset > 0`), the receiver validates `.part` + `.meta.json` (`TransferID`, `Size`, `ModTimeUnix`) under `<file>.lock`, passes `offset` in `PULL_REQ` or `ACCEPT`, and both sender and receiver re-read `[0:offset)` through SHA-256 (`SeedSHA256Prefix` / `SendFile` / `ReceiveFile`) before streaming `[offset:size)` so the final digest always matches the full file.
+- **Verified Resume & Prefix SHA-256 Seeding**: Before resuming (`offset > 0`), the receiver validates `.part` + `.meta.json` (`TransferID`, `Size`, `ModTimeUnix`) under the file's lock in `.locks/`, passes `offset` in `PULL_REQ` or `ACCEPT`, and both sender and receiver re-read `[0:offset)` through SHA-256 (`SeedSHA256Prefix` / `SendFile` / `ReceiveFile`) before streaming `[offset:size)` so the final digest always matches the full file.
 - **Hash-Mismatch Restart-Once**: If final SHA-256 verification fails, `.part` + `.meta.json` are deleted and the parent restarts **once** from offset `0` with the same `TransferID`; a second failure marks the job `failed` and writes a single terminal `HistoryRecord` to `history.jsonl`.
 - **Auto-Accept on Matching Resumed Push Offers**: Incoming `PUSH_OFFER` frames whose `(TransferID, Size, ModTimeUnix)` match an existing `.part` + `.meta.json` auto-accept immediately with `ACCEPT{offset: BytesWritten}` without re-prompting the human (whereas same-`TransferID` metadata mismatches are rejected with `RESUME_META_MISMATCH`).
 

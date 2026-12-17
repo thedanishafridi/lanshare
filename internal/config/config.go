@@ -25,6 +25,7 @@ type DataDirs struct {
 	Shared      string
 	Downloads   string
 	Outbox      string
+	Locks       string
 	History     string
 	HistoryFile string
 	RuntimeFile string
@@ -46,18 +47,19 @@ func NewDataDirs(root string) (DataDirs, error) {
 		Shared:      filepath.Join(absRoot, "shared"),
 		Downloads:   filepath.Join(absRoot, "downloads"),
 		Outbox:      filepath.Join(absRoot, "outbox"),
+		Locks:       filepath.Join(absRoot, ".locks"),
 		History:     historyDir,
 		HistoryFile: filepath.Join(historyDir, "history.jsonl"),
 		RuntimeFile: filepath.Join(absRoot, "runtime.json"),
 	}, nil
 }
 
-// Ensure creates the root and {shared, downloads, outbox, history} directories if missing.
+// Ensure creates the root and {shared, downloads, outbox, .locks, history} directories if missing.
 func (d DataDirs) Ensure() error {
 	if d.Root == "" {
 		return errors.New("data dirs not initialized")
 	}
-	dirs := []string{d.Root, d.Shared, d.Downloads, d.Outbox, d.History}
+	dirs := []string{d.Root, d.Shared, d.Downloads, d.Outbox, d.Locks, d.History}
 	for _, dir := range dirs {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return fmt.Errorf("create directory %q: %w", dir, err)

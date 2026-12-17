@@ -28,7 +28,7 @@ go test -v ./internal/storage -run TestTwoProcessLockContention
 
 - Line endings are LF everywhere (`.gitattributes`). Without that, Git's `core.autocrlf=true` on Windows checks files out with CRLF and `gofmt -l` lists every Go file.
 - Workers log only to stderr. Stdout is the NDJSON IPC channel to the parent, so a stray `fmt.Println` in worker code breaks the protocol.
-- Every file operation on peer-supplied names goes through `internal/security` (`ResolveWithinRoot`, `SanitizeFilename`). Lock the dedicated `<name>.lock` sidecar, never the `.part` or the final file.
+- Every file operation on peer-supplied names goes through `internal/security` (`ResolveWithinRoot`, `SanitizeFilename`). Lock the dedicated hashed lock file in `<data-dir>/.locks/` (`storage.LockPathFor`), never the `.part` or the final file, and never write lock files next to user files.
 - Close a file before `os.Rename` on Windows. `os.Rename` already replaces an existing target, so do not remove the target first.
 - Any `send` worker holds a `SendSemaphore` permit for its whole life; release it on every exit path.
 

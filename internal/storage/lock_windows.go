@@ -4,6 +4,8 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -26,14 +28,23 @@ var (
 	ErrLockContended = errors.New("lock file contended")
 )
 
-// LockPathFor returns the dedicated .lock sidecar path for targetPath.
-// LANShare ALWAYS locks a dedicated .lock file — never the .part or target data file itself.
+// LocksDirName is the directory under the data dir that holds every per-file lock file.
+const LocksDirName = ".locks"
+
+// LockPathFor returns the dedicated .lock file path for targetPath.
+// LANShare ALWAYS locks a dedicated .lock file, never the .part or target data file itself.
+// targetPath sits directly in a staging directory (downloads/ or outbox/), and its lock file
+// lives in the sibling <data-dir>/.locks directory under a name hashed from the target path,
+// so lock files never appear next to the user's files. A path that already ends in .lock is
+// returned unchanged.
 func LockPathFor(targetPath string) string {
 	cleaned := filepath.Clean(targetPath)
 	if strings.HasSuffix(strings.ToLower(cleaned), ".lock") {
 		return cleaned
 	}
-	return cleaned + ".lock"
+	sum := sha256.Sum256([]byte(strings.ToLower(cleaned)))
+	locksDir := filepath.Join(filepath.Dir(filepath.Dir(cleaned)), LocksDirName)
+	return filepath.Join(locksDir, hex.EncodeToString(sum[:16])+".lock")
 }
 
 // FileLock holds an active OS-level LockFileEx lock on a dedicated .lock file.

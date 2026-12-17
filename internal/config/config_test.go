@@ -67,7 +67,10 @@ func TestParseFlagsCustomAndRepeatablePeers(t *testing.T) {
 	if err := cfg.Dirs.Ensure(); err != nil {
 		t.Fatalf("DataDirs.Ensure() error: %v", err)
 	}
-	for _, dir := range []string{cfg.Dirs.Shared, cfg.Dirs.Downloads, cfg.Dirs.Outbox, cfg.Dirs.History} {
+	if want := filepath.Join(cfg.Dirs.Root, ".locks"); cfg.Dirs.Locks != want {
+		t.Fatalf("Locks = %q, want %q", cfg.Dirs.Locks, want)
+	}
+	for _, dir := range []string{cfg.Dirs.Shared, cfg.Dirs.Downloads, cfg.Dirs.Outbox, cfg.Dirs.Locks, cfg.Dirs.History} {
 		info, err := os.Stat(dir)
 		if err != nil {
 			t.Fatalf("expected directory %q to exist: %v", dir, err)
