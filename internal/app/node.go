@@ -117,12 +117,17 @@ func NewNode(cfg config.Config, opts NodeOptions) (*Node, error) {
 		logger = config.NewLogger(slog.LevelInfo)
 	}
 
+	store, err := syncstate.NewNamedStore(syncstate.SendSemaphoreName(peerID), opts.MaxConcurrentSends)
+	if err != nil {
+		return nil, fmt.Errorf("create send semaphore: %w", err)
+	}
+
 	return &Node{
 		cfg:     cfg,
 		opts:    opts,
 		peerID:  peerID,
 		logger:  logger,
-		store:   syncstate.NewStore(opts.MaxConcurrentSends),
+		store:   store,
 		indexer: storage.NewSharedIndexer(cfg.Dirs.Shared),
 		history: storage.NewHistoryStore(cfg.Dirs.History),
 		broker:  progress.NewBroker(opts.ProgressConfig),
@@ -554,10 +559,11 @@ func (n *Node) Stop() error {
 	if coord != nil {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), lifecycle.DefaultShutdownTimeout)
 		defer cancel()
-		return coord.Shutdown(shutdownCtx)
+		shutdownErr := coord.Shutdown(shutdownCtx)
+		return errors.Join(shutdownErr, n.store.Close())
 	}
 	n.broker.Close()
-	return nil
+	return n.store.Close()
 }
 
 func (n *Node) writeRuntimeFile() error {

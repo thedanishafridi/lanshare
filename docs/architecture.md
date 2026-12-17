@@ -81,7 +81,7 @@ Dependencies flow strictly downward (no circular imports):
 | `internal/config` | `Config`, `DataDirs` (`shared/`, `downloads/`, `outbox/`, `history/`), repeatable `--peer` flag parsing & validation, and `slog` logger factory writing to `os.Stderr` with `pid` and `ppid`. | Shared |
 | `internal/protocol` | Wire framing, control & data message structs, UDP discovery beacon schema, constants, validation & limits. Zero business-logic dependencies. | Member 1 |
 | `internal/security` | Windows-safe path jailing (`EvalSymlinks` + nearest-ancestor containment), relative-path-only listing sanitizer, Windows filename/reserved-name validation & sanitization, max file size & NTFS case-insensitive conflict policy (`rename`/`overwrite`/`reject`), and local HTTP `Host`/`Origin`/`X-LANShare-Client: 1` middleware. | Shared |
-| `internal/syncstate` | Thread-safe (`sync.RWMutex`) runtime state store: multi-address peer table keyed by `PeerID` with heartbeat/TTL expiry, pending offers map with TTL & control-disconnect cleanup, active transfer job registry (`TransferID`, `WorkerPID`), lock-free snapshot getters (`PeersSnapshot`, `TransfersSnapshot`, `OffersSnapshot`), and channel-based `SendSemaphore` gating every `send`-direction worker. | Member 2 |
+| `internal/syncstate` | Thread-safe (`sync.RWMutex`) runtime state store: multi-address peer table keyed by `PeerID` with heartbeat/TTL expiry, pending offers map with TTL & control-disconnect cleanup, active transfer job registry (`TransferID`, `WorkerPID`), lock-free snapshot getters (`PeersSnapshot`, `TransfersSnapshot`, `OffersSnapshot`), and `SendSemaphore`, a named Win32 semaphore kernel object (`Local\lanshare-send-<peerID>`) gating every `send`-direction worker. | Member 2 |
 | `internal/ipc` | Windows child worker process spawner & supervisor (`//go:build windows`): `os/exec` with `CREATE_NEW_PROCESS_GROUP`, Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), NDJSON `stdin`/`stdout` IPC pipes with child `slog` strictly on `stderr`, graceful `cancel` + `stdin`-EOF with `Kill()` escalation, and unconditional `cmd.Wait()` reaper classifying non-zero exits as retryable. | Member 2 |
 | `internal/storage` | Dedicated `.lock` file manager (`windows.LockFileEx`/`UnlockFileEx` in `//go:build windows`, NEVER locking `.part` or target data files directly), `SharedIndexer` with lazy SHA-256 caching keyed by `(relPath, size, modTimeUnix)`, `.part` + `.meta.json` staging with `f.Sync()`, handle-close-before-rename, sharing-violation retries, and `history/history.jsonl` store guarded by `history/history.lock`. | Member 3 & Member 2 |
 | `internal/discovery` | UDP broadcast announcer/listener, peer table with TTL expiry, manual `--peer` and Web UI `ip:port` peer registration. | Member 1 |
@@ -142,7 +142,7 @@ Dependencies flow strictly downward (no circular imports):
     │   └── security_test.go      # Traversal, junction/symlink, listing, reserved name, NTFS collision, HTTP tests
     ├── syncstate/
     │   ├── state.go              # Peer table (multi-addr, TTL), pending offers (TTL + disconnect cleanup), transfer registry, snapshot getters
-    │   ├── semaphore.go          # Channel-based SendSemaphore gating every send-direction worker
+    │   ├── semaphore.go          # Win32 named-semaphore SendSemaphore gating every send-direction worker
     │   └── syncstate_test.go     # Multi-goroutine -race stress tests
     ├── ipc/
     │   ├── job_windows.go        # Windows Job Object (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE) (//go:build windows)
@@ -215,7 +215,7 @@ Each phase initializes cleanly and exposes bound addresses/state to subsequent p
 
 1. **Filesystem Bootstrap (`internal/storage`)**: Ensure `<data-dir>/{shared,downloads,outbox,history}` exist and are writable; clean up orphaned stale `.part` files if safe.
 2. **Lifecycle & OS Containment (`internal/lifecycle`)**: Create Windows Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, start signal listener (`SIGINT`/`SIGTERM`), initialize child process registry.
-3. **Synchronization & History (`internal/syncstate`, `internal/storage/history.go`)**: Initialize the upload `SendSemaphore` (`maxUploads`, a buffered channel) and open/validate `history/history.jsonl`.
+3. **Synchronization & History (`internal/syncstate`, `internal/storage/history.go`)**: Initialize the upload `SendSemaphore` (`maxUploads`, a named Win32 semaphore created with `CreateSemaphoreW`) and open/validate `history/history.jsonl`.
 4. **Worker Supervisor (`internal/transfer/supervisor.go`, `internal/ipc`)**: Bind supervisor to `lifecycle` (for Job Object assignment & reaping), upload semaphore (for `send`-direction gating), transfer state store, and `history` writer.
 5. **TCP Control Server (`internal/transfer/control.go`)**: Bind TCP control listener on `:<port>` (supports `:0` in tests so actual bound port is discovered before advertising), attach handlers for `LIST_REQ`, `PULL_REQ`, `PUSH_OFFER`.
 6. **Discovery Service (`internal/discovery`)**: Register static `--peer` entries, bind UDP discovery socket on `:<discovery-port>` (when enabled), begin broadcasting beacons containing `NodeID`, `Name`, and actual bound `ControlPort`.

@@ -61,14 +61,33 @@ type Store struct {
 	sendSem   *SendSemaphore
 }
 
-// NewStore creates a Store with a SendSemaphore of capacity maxConcurrentSends.
+// NewStore creates a Store with an unnamed SendSemaphore of capacity maxConcurrentSends.
 func NewStore(maxConcurrentSends int) *Store {
+	return newStore(NewSendSemaphore(maxConcurrentSends))
+}
+
+// NewNamedStore creates a Store whose SendSemaphore is the kernel semaphore called semName,
+// so the send limit is visible to, and shared with, any process that opens the same name.
+func NewNamedStore(semName string, maxConcurrentSends int) (*Store, error) {
+	sem, err := NewNamedSendSemaphore(semName, maxConcurrentSends)
+	if err != nil {
+		return nil, err
+	}
+	return newStore(sem), nil
+}
+
+func newStore(sem *SendSemaphore) *Store {
 	return &Store{
 		peers:     make(map[string]*PeerRecord),
 		offers:    make(map[string]*pendingOffer),
 		transfers: make(map[string]model.TransferJob),
-		sendSem:   NewSendSemaphore(maxConcurrentSends),
+		sendSem:   sem,
 	}
+}
+
+// Close releases the kernel handles held by the Store's SendSemaphore.
+func (s *Store) Close() error {
+	return s.sendSem.Close()
 }
 
 // SendSemaphore returns the counting semaphore gating all send-direction workers.
