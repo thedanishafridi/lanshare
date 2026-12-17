@@ -103,16 +103,16 @@ func (h *HistoryStore) List(ctx context.Context) ([]model.HistoryRecord, error) 
 	// Allow lines up to 1 MiB.
 	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
 
-	lineNo := 0
 	for sc.Scan() {
-		lineNo++
 		raw := strings.TrimSpace(sc.Text())
 		if raw == "" {
 			continue
 		}
 		var rec model.HistoryRecord
 		if err := json.Unmarshal([]byte(raw), &rec); err != nil {
-			return nil, fmt.Errorf("parse history.jsonl line %d: %w", lineNo, err)
+			// A crash mid-append can leave a torn last line. Skip unreadable lines so one
+			// bad record does not hide the rest of the history.
+			continue
 		}
 		records = append(records, rec)
 	}

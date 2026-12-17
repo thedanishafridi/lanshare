@@ -166,6 +166,11 @@ func (c Config) Validate() error {
 	if err := validateHostPort(c.UIAddr, true, "ui-addr"); err != nil {
 		return err
 	}
+	// The web UI has no login; its Host/Origin guard only accepts loopback, so a
+	// LAN-facing bind would expose a listener that rejects every request anyway.
+	if host, _, _ := net.SplitHostPort(c.UIAddr); !isLoopbackHost(host) {
+		return fmt.Errorf("invalid ui-addr %q: host must be loopback (127.0.0.1, ::1 or localhost)", c.UIAddr)
+	}
 	for _, peer := range c.Peers {
 		if err := validateHostPort(peer, false, "peer"); err != nil {
 			return err
@@ -183,6 +188,14 @@ func validatePort(port int, allowZero bool, name string) error {
 		return fmt.Errorf("invalid %s %d: must be between %d and 65535", name, port, minPort)
 	}
 	return nil
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func validateHostPort(addr string, allowZeroPort bool, field string) error {

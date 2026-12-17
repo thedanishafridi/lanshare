@@ -315,17 +315,9 @@ func (w *PartWriter) Commit(ctx context.Context, expectedSHA256 string) (finalPa
 		return "", actualSHA256, err
 	}
 
-	// On Windows, os.Rename onto an existing file fails unless removed first when policy == overwrite.
-	if w.conflictPolicy == security.ConflictOverwrite {
-		if _, statErr := os.Stat(destPath); statErr == nil {
-			if rmErr := RetrySharingViolation(ctx, func() error {
-				return os.Remove(destPath)
-			}); rmErr != nil && !os.IsNotExist(rmErr) {
-				return "", actualSHA256, fmt.Errorf("remove existing destination for overwrite: %w", rmErr)
-			}
-		}
-	}
-
+	// os.Rename on Windows calls MoveFileExW with MOVEFILE_REPLACE_EXISTING, so the
+	// overwrite policy replaces an existing destination in one step. Removing it first
+	// would lose the old file whenever the rename then fails.
 	if err := RetrySharingViolation(ctx, func() error {
 		return os.Rename(w.partPath, destPath)
 	}); err != nil {
@@ -428,10 +420,8 @@ func writePartMeta(ctx context.Context, metaPath string, meta PartMeta) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
+	// os.Rename replaces an existing sidecar atomically (MOVEFILE_REPLACE_EXISTING).
 	return RetrySharingViolation(ctx, func() error {
-		if _, statErr := os.Stat(metaPath); statErr == nil {
-			_ = os.Remove(metaPath)
-		}
 		return os.Rename(tmpPath, metaPath)
 	})
 }

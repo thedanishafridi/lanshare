@@ -96,7 +96,7 @@ func AcquireFileLock(ctx context.Context, lockPath string, exclusive bool) (*Fil
 		select {
 		case <-ctx.Done():
 			_ = f.Close()
-			return nil, fmt.Errorf("%w (%q): %v", ErrLockContended, lockPath, ctx.Err())
+			return nil, fmt.Errorf("%w (%q): %w", ErrLockContended, lockPath, ctx.Err())
 		case <-time.After(defaultLockPollInterval):
 		}
 	}

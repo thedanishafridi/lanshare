@@ -106,6 +106,8 @@ func TestParseFlagsValidationErrors(t *testing.T) {
 		{"bad_peer_zero_port", []string{"--peer", "192.168.1.5:0"}},
 		{"bad_peer_empty_host", []string{"--peer", ":9000"}},
 		{"bad_ui_addr", []string{"--ui-addr", "not-an-addr"}},
+		{"ui_addr_all_interfaces", []string{"--ui-addr", "0.0.0.0:8080"}},
+		{"ui_addr_lan_ip", []string{"--ui-addr", "192.168.1.5:8080"}},
 		{"empty_name", []string{"--name", "   "}},
 		{"empty_data_dir", []string{"--data-dir", "  "}},
 		{"unexpected_positional", []string{"extra-arg"}},

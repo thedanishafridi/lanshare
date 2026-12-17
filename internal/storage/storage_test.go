@@ -387,6 +387,76 @@ func TestHistoryStorePersistenceAndValidation(t *testing.T) {
 	}
 }
 
+// TestHistorySkipsCorruptLines checks that a torn or invalid line (for example from a
+// crash mid-append) does not hide the valid records around it.
+func TestHistorySkipsCorruptLines(t *testing.T) {
+	ctx := context.Background()
+	hs := NewHistoryStore(filepath.Join(t.TempDir(), "history"))
+	first := model.HistoryRecord{TransferID: model.MustNewUUID(), State: model.StateCompleted, FileName: "a.bin"}
+	if err := hs.Append(ctx, first); err != nil {
+		t.Fatalf("Append(first) error: %v", err)
+	}
+	f, err := os.OpenFile(hs.FilePath(), os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatalf("open history for corruption: %v", err)
+	}
+	if _, err := f.WriteString("{\"transfer_id\":\"torn\n"); err != nil {
+		t.Fatalf("write torn line: %v", err)
+	}
+	_ = f.Close()
+	second := model.HistoryRecord{TransferID: model.MustNewUUID(), State: model.StateFailed, FileName: "b.bin"}
+	if err := hs.Append(ctx, second); err != nil {
+		t.Fatalf("Append(second) error: %v", err)
+	}
+
+	got, err := hs.List(ctx)
+	if err != nil {
+		t.Fatalf("List() error: %v", err)
+	}
+	if len(got) != 2 || got[0].TransferID != first.TransferID || got[1].TransferID != second.TransferID {
+		t.Fatalf("List() = %+v, want the two valid records", got)
+	}
+}
+
+// TestPartStoreOverwriteReplacesExisting checks that ConflictOverwrite replaces an
+// existing destination through the rename itself.
+func TestPartStoreOverwriteReplacesExisting(t *testing.T) {
+	ctx := context.Background()
+	downloads := filepath.Join(t.TempDir(), "downloads")
+	if err := os.MkdirAll(downloads, 0o755); err != nil {
+		t.Fatalf("mkdir downloads: %v", err)
+	}
+	dest := filepath.Join(downloads, "report.pdf")
+	if err := os.WriteFile(dest, []byte("old contents"), 0o644); err != nil {
+		t.Fatalf("write existing file: %v", err)
+	}
+	data := []byte("new contents from peer")
+	w, err := NewPartStore(downloads).OpenPart(ctx, PartOpenOptions{
+		FileName:       "report.pdf",
+		TransferID:     model.MustNewUUID(),
+		Size:           int64(len(data)),
+		ModTimeUnix:    1765982002,
+		ConflictPolicy: security.ConflictOverwrite,
+	})
+	if err != nil {
+		t.Fatalf("OpenPart(overwrite) error: %v", err)
+	}
+	if err := w.WriteChunk(ctx, 0, data); err != nil {
+		t.Fatalf("WriteChunk(overwrite) error: %v", err)
+	}
+	finalPath, _, err := w.Commit(ctx, sha256Hex(data))
+	if err != nil {
+		t.Fatalf("Commit(overwrite) error: %v", err)
+	}
+	got, err := os.ReadFile(finalPath)
+	if err != nil {
+		t.Fatalf("read final file: %v", err)
+	}
+	if filepath.Base(finalPath) != "report.pdf" || string(got) != string(data) {
+		t.Fatalf("final = %q with %q, want report.pdf with new contents", filepath.Base(finalPath), got)
+	}
+}
+
 // TestTwoProcessLockContention proves genuine OS-level LockFileEx mutual exclusion
 // across two independent OS processes against a dedicated .lock file.
 func TestTwoProcessLockContention(t *testing.T) {
