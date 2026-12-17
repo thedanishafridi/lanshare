@@ -35,6 +35,11 @@ const (
 
 	multipartOverheadBytes int64 = 1 << 20
 
+	// DefaultUploadIdleTimeout is how long a push upload may go without delivering a body
+	// byte before the read fails. It is an idle limit, not a total one, because a 10 GiB
+	// upload legitimately runs for a long time; each successful read re-arms it.
+	DefaultUploadIdleTimeout = 30 * time.Second
+
 	sseKeepAliveInterval = 20 * time.Second
 )
 
@@ -60,7 +65,10 @@ type Config struct {
 	Addr           string
 	AllowedPort    int
 	MaxUploadBytes int64
-	Logger         *slog.Logger
+	// UploadIdleTimeout bounds the gap between body reads on a push upload; zero uses
+	// DefaultUploadIdleTimeout.
+	UploadIdleTimeout time.Duration
+	Logger            *slog.Logger
 }
 
 // Server serves the embedded vanilla Web UI and local REST/SSE API on loopback.
@@ -88,6 +96,9 @@ func NewServer(cfg Config, backend Backend) (*Server, error) {
 	}
 	if cfg.MaxUploadBytes <= 0 {
 		cfg.MaxUploadBytes = DefaultMaxUploadBytes
+	}
+	if cfg.UploadIdleTimeout <= 0 {
+		cfg.UploadIdleTimeout = DefaultUploadIdleTimeout
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
@@ -320,6 +331,12 @@ func (s *Server) handlePushTransfer(w http.ResponseWriter, r *http.Request) {
 	// Enforce upper bound on streaming multipart uploads via http.MaxBytesReader.
 	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxUploadBytes)
 
+	// A client that stops sending would otherwise hold this handler (and a staged file and
+	// its lock) forever. Re-arm a read deadline before every body read.
+	rc := http.NewResponseController(w)
+	r.Body = &idleDeadlineBody{ReadCloser: r.Body, rc: rc, idle: s.cfg.UploadIdleTimeout}
+	defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
+
 	mr, err := r.MultipartReader()
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, "BAD_MULTIPART", "expected multipart/form-data: "+err.Error())
@@ -349,6 +366,9 @@ func (s *Server) handlePushTransfer(w http.ResponseWriter, r *http.Request) {
 			var maxBytesErr *http.MaxBytesError
 			if errors.As(nextErr, &maxBytesErr) {
 				writeAPIError(w, http.StatusRequestEntityTooLarge, "FILE_TOO_LARGE", "upload exceeds maximum allowed size")
+				return
+			}
+			if writeUploadStalled(w, nextErr) {
 				return
 			}
 			writeAPIError(w, http.StatusBadRequest, "MULTIPART_READ_ERROR", nextErr.Error())
@@ -423,6 +443,9 @@ func (s *Server) handlePushTransfer(w http.ResponseWriter, r *http.Request) {
 				var maxBytesErr *http.MaxBytesError
 				if errors.As(copyErr, &maxBytesErr) {
 					writeAPIError(w, http.StatusRequestEntityTooLarge, "FILE_TOO_LARGE", "upload exceeds maximum allowed size")
+					return
+				}
+				if writeUploadStalled(w, copyErr) {
 					return
 				}
 				errMsg := "failed to stage upload to outbox"
@@ -583,7 +606,33 @@ func writeFormValueError(w http.ResponseWriter, err error) {
 		writeAPIError(w, http.StatusRequestEntityTooLarge, "FILE_TOO_LARGE", "upload exceeds maximum allowed size")
 		return
 	}
+	if writeUploadStalled(w, err) {
+		return
+	}
 	writeAPIError(w, http.StatusBadRequest, "MULTIPART_READ_ERROR", err.Error())
+}
+
+// idleDeadlineBody re-arms the connection read deadline before each Read so only a
+// stalled upload times out, never a long but steady one. Servers that cannot set a
+// deadline (for example httptest recorders) simply run without one.
+type idleDeadlineBody struct {
+	io.ReadCloser
+	rc   *http.ResponseController
+	idle time.Duration
+}
+
+func (b *idleDeadlineBody) Read(p []byte) (int, error) {
+	_ = b.rc.SetReadDeadline(time.Now().Add(b.idle))
+	return b.ReadCloser.Read(p)
+}
+
+// writeUploadStalled answers 408 when err is the idle read deadline firing.
+func writeUploadStalled(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		return false
+	}
+	writeAPIError(w, http.StatusRequestTimeout, "UPLOAD_STALLED", "upload stalled: no data received before the idle timeout")
+	return true
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

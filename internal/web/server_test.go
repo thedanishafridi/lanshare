@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -504,5 +505,45 @@ func TestPushRejectsOversizedPeerIDInsteadOfTruncating(t *testing.T) {
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("oversized peer_id status = %d, want 400 (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestStalledPushUploadTimesOutInsteadOfHoldingTheHandler(t *testing.T) {
+	be := newFakeBackend(t)
+	defer be.broker.Close()
+	srv, err := NewServer(Config{Addr: "127.0.0.1:8080", AllowedPort: 8080, UploadIdleTimeout: 300 * time.Millisecond}, be)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+
+	// Promise 1 MB, send a few bytes of the file part, then go silent.
+	head := "POST /api/transfers/push HTTP/1.1\r\n" +
+		"Host: 127.0.0.1:8080\r\n" +
+		"Origin: http://127.0.0.1:8080\r\n" +
+		security.ClientHeaderName + ": " + security.ClientHeaderValue + "\r\n" +
+		"Content-Type: multipart/form-data; boundary=xyz\r\n" +
+		"Content-Length: 1000000\r\n\r\n" +
+		"--xyz\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\nabc"
+	if _, err := conn.Write([]byte(head)); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("handler never answered the stalled upload: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestTimeout {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status = %d, want 408 (%s)", resp.StatusCode, body)
 	}
 }
