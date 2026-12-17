@@ -1,6 +1,6 @@
 # LANShare — Project Context
 
-This document pairs the verbatim course proposal objectives and operating-system concepts from [docs/proposal.md](docs/proposal.md) with the approved **Windows / Go / Local Web UI** implementation pivot.
+This document pairs the verbatim course proposal objectives and operating-system concepts from [proposal.md](proposal.md) with the approved **Windows / Go / Local Web UI** implementation pivot.
 
 ---
 
@@ -35,11 +35,11 @@ This document pairs the verbatim course proposal objectives and operating-system
 
 ## 3. Windows / Go / Web Pivot
 
-While the academic proposal was written targeting C++/Linux/CLI, the implementation preserves **every single OS concept** faithfully on **Windows using Go 1.22+** and upgrades the user experience with a zero-dependency local browser UI. See [OS_MAPPING.md](OS_MAPPING.md) for the exact 1-to-1 concept mapping.
+While the academic proposal was written targeting C++/Linux/CLI, the implementation preserves **every single OS concept** faithfully on **Windows using Go 1.27** and upgrades the user experience with a zero-dependency local browser UI. See [os-mapping.md](os-mapping.md) for the exact 1-to-1 concept mapping.
 
 ### 3.1 Platform & Language Constraints
-- **Toolchain**: Go 1.22+ on Windows (`GOOS=windows`, `CGO_ENABLED=1` with MinGW/MSYS2 `gcc` for `go test -race`).
-- **Build tags**: Use `//go:build windows` on all Windows-specific files (Win32 semaphores, `LockFileEx`, Job Objects, console/signal helpers).
+- **Toolchain**: Go 1.27.5 (pinned in `go.mod`; an older `go` downloads it automatically) on Windows (`GOOS=windows`, `CGO_ENABLED=1` with MinGW/MSYS2 `gcc` for `go test -race`).
+- **Build tags**: Use `//go:build windows` on all Windows-specific files (`LockFileEx`, Job Objects, console/signal helpers).
 - **Dependencies**:
   - Standard library first (`net`, `os`, `os/exec`, `os/signal`, `crypto/sha256`, `crypto/rand`, `net/http`, `encoding/json`, `io`, etc.).
   - **UUID v4**: Generated directly via `crypto/rand` (no external UUID package needed).
@@ -88,7 +88,7 @@ Because Windows does not support `fork()` with inherited connected TCP sockets i
 1. The **parent process** accepts an incoming TCP control connection and reads the initial protocol frame:
    - **`PULL_REQ`**: Remote peer wants to download a file from our `shared/` directory (`send`-direction on our side).
    - **`PUSH_OFFER`**: Remote peer wants to upload a file to our `downloads/` directory. Parent presents an incoming-offer prompt (60s TTL) to the user; only after **`ACCEPT`** does the transfer proceed.
-2. **Upload Semaphore Gating**: Every **`send`-direction** worker (whether serving a remote `PULL_REQ` or sending an outbound `PUSH` after remote `ACCEPT`) is gated by the OS-level **upload semaphore** before spawning/streaming, bounding concurrent outbound transfers.
+2. **Upload Semaphore Gating**: Every **`send`-direction** worker (whether serving a remote `PULL_REQ` or sending an outbound `PUSH` after remote `ACCEPT`) is gated by the parent's **upload semaphore** (`SendSemaphore`) before spawning/streaming, bounding concurrent outbound transfers.
 3. **Worker Spawn (`--worker`)**: The parent spawns a dedicated child process (`lanshare.exe --worker`) attached to its Windows Job Object and connected via anonymous stdin/stdout pipes.
 4. **Ephemeral Bind (`:0`)**: The child worker opens a dedicated TCP listener on `:0`, reports its bound ephemeral port to the parent over its stdout IPC pipe, and waits for a single data connection.
 5. **Control Redirect (`REDIRECT{port, token}`)**: The parent sends `REDIRECT{port, token}` on the control connection — where `token` is a cryptographically random one-time token bound strictly to `TransferID` — and immediately returns to accepting new control connections.
@@ -103,6 +103,6 @@ Because Windows does not support `fork()` with inherited connected TCP sockets i
 
 ## 4. Team Ownership Alignment
 
-- **Member 1 (Networking)**: UDP broadcast discovery, manual peer fallback, TCP control/data protocol (`internal/protocol`, `internal/discovery`, `internal/transport`).
-- **Member 2 (OS Process Management & Synchronization)**: Worker process spawning & reaping, anonymous pipe IPC, Windows Job Object & signal handling, OS upload semaphore, `LockFileEx` file locking (`internal/worker`, `internal/lifecycle`, `internal/syncx`).
-- **Member 3 (File Transfer, Integrity & UI)**: Safe storage & atomic `.part` rename, chunked streaming & SHA-256 verification, transfer progress/speed/ETA tracking, `history.jsonl`, local HTTP/SSE API & vanilla Web UI (`internal/storage`, `internal/history`, `internal/web`, `web/static`).
+- **Member 1 (Networking)**: UDP broadcast discovery, manual peer fallback, TCP control/data protocol (`internal/protocol`, `internal/discovery`, `internal/transfer/control.go`).
+- **Member 2 (OS Process Management & Synchronization)**: Worker process spawning & reaping, anonymous pipe IPC, Windows Job Object & signal handling, OS upload semaphore, `LockFileEx` file locking (`internal/worker`, `internal/ipc`, `internal/lifecycle`, `internal/syncstate`).
+- **Member 3 (File Transfer, Integrity & UI)**: Safe storage & atomic `.part` rename, chunked streaming & SHA-256 verification, transfer progress/speed/ETA tracking, `history.jsonl`, local HTTP/SSE API & vanilla Web UI (`internal/storage`, `internal/progress`, `internal/web`, `internal/web/static`).

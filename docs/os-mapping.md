@@ -1,6 +1,6 @@
 # LANShare — Operating Systems Concept Mapping (Linux Proposal -> Windows / Go)
 
-This document maps **every single one of the 9 Main Concepts** and core proposal items from [docs/proposal.md](docs/proposal.md) to its concrete **Windows + Go 1.22+** implementation in LANShare, its responsible team member (`Member 1`, `Member 2`, `Member 3`), and the exact verification/demo command to prove it works.
+This document maps **every single one of the 9 Main Concepts** and core proposal items from [proposal.md](proposal.md) to its concrete **Windows + Go 1.27** implementation in LANShare, its responsible team member (`Member 1`, `Member 2`, `Member 3`), and the exact verification/demo command to prove it works.
 
 ---
 
@@ -30,9 +30,9 @@ This document maps **every single one of the 9 Main Concepts** and core proposal
 | Feature | Implementation Location | Verification |
 | --- | --- | --- |
 | 1. Automatic Device Discovery | `internal/discovery` (UDP broadcast + manual `--peer` / Web UI `ip:port` add) | Two-node local run & `go test -race ./internal/discovery/...` |
-| 2. Shared File Browsing | `internal/storage` + `LIST_REQ`/`LIST_RESP` in `internal/transport` + Web UI browser | Click peer card in Web UI & `go test -race ./internal/transport/...` |
+| 2. Shared File Browsing | `internal/storage` + `LIST_REQ`/`LIST_RESP` in `internal/transfer` (`control.go`) + Web UI browser | Click peer card in Web UI & `go test -race ./internal/transfer/...` |
 | 3. File Upload and Download | `PULL_REQ` & `PUSH_OFFER` + passive redirect workers (`outbox/` -> `downloads/`) | Drag-and-drop onto peer card + download from shared browser |
-| 4. Concurrent File Transfers | Per-transfer `lanshare.exe --worker` OS processes gated by Win32 upload semaphore | Start 4+ concurrent transfers; inspect multiple worker PIDs & semaphore cap |
+| 4. Concurrent File Transfers | Per-transfer `lanshare.exe --worker` OS processes gated by the parent's upload `SendSemaphore` | Start 4+ concurrent transfers; inspect multiple worker PIDs & semaphore cap |
 | 5. Transfer Monitoring | Worker stdout NDJSON progress/speed/ETA/PID -> SSE -> Web UI + `history/history.jsonl` | Watch live progress bar, speed, ETA, worker PID, and history tab |
 | 6. File Integrity Verification | Streaming `crypto/sha256` on send/recv + `.part` delete on mismatch | Corrupted-chunk unit test & SHA-256 hash badge in UI |
 | 7. Connection & Process Management | Connect/read timeouts, `cmd.Wait()` reaping, `SIGINT`/`SIGTERM` + Windows Job Object | Kill peer mid-transfer & Ctrl+C parent node -> zero orphan workers |
@@ -42,11 +42,11 @@ This document maps **every single one of the 9 Main Concepts** and core proposal
 ## 3. Ownership Summary (for Team Contributions & Viva)
 
 - **Member 1 — Networking**:
-  - Owns `internal/protocol`, `internal/discovery`, `internal/transport`.
+  - Owns `internal/protocol`, `internal/discovery`, and the control-connection half of `internal/transfer` (`control.go`, `offer.go`).
   - Demonstrates: UDP broadcast discovery + manual peer fallback, TCP framed control protocol (`LIST`, `PULL_REQ`, `PUSH_OFFER`, `REDIRECT`), passive redirect handshake security (source-IP check, one-time token bound to `TransferID`, connect timeout).
 - **Member 2 — OS Process Management & Synchronization**:
-  - Owns `internal/lifecycle`, `internal/syncx`, and the process/IPC supervisor half of `internal/worker`.
-  - Demonstrates: self-exec worker creation (`--worker`), parent/child PIDs (`getpid`/`getppid`), anonymous stdin/stdout NDJSON pipes, `cmd.Wait()` child reaping, Windows Job Object (`KILL_ON_JOB_CLOSE`), `SIGINT`/`SIGTERM` graceful shutdown, Win32 upload counting semaphore, and `LockFileEx` cross-process file locking.
+  - Owns `internal/lifecycle`, `internal/ipc`, `internal/syncstate`, and the process/IPC supervisor half of `internal/worker`.
+  - Demonstrates: self-exec worker creation (`--worker`), parent/child PIDs (`getpid`/`getppid`), anonymous stdin/stdout NDJSON pipes, `cmd.Wait()` child reaping, Windows Job Object (`KILL_ON_JOB_CLOSE`), `SIGINT`/`SIGTERM` graceful shutdown, upload counting semaphore (`SendSemaphore`, a buffered channel in the parent), and `LockFileEx` cross-process file locking.
 - **Member 3 — File Transfer, Integrity & User Interface**:
-  - Owns `internal/storage`, `internal/history`, `internal/web`, `web/static`, and the streaming/integrity half of `internal/worker`.
+  - Owns `internal/storage` (including `history.go`), `internal/web` (including `static/`), `internal/progress`, and the streaming/integrity half of `internal/worker`.
   - Demonstrates: sandboxed `shared/`/`downloads/`/`outbox/` file ops, `.part` + `fsync` + atomic rename, streaming `crypto/sha256` verification & corruption rejection, `history/history.jsonl`, and the offline vanilla-JS Web UI (peer cards, drag-and-drop send, shared browser, live progress/speed/ETA/hash/worker-PID list, ~60s TTL incoming-offer modal, history view).

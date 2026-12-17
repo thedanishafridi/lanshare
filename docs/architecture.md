@@ -1,21 +1,16 @@
 # LANShare — System Architecture (v5)
 
-This document defines the **v5 architecture** for **LANShare**, a peer-to-peer multi-process LAN file-sharing application written in Go 1.22+ for Windows (`//go:build windows` for OS-specific files) with a zero-dependency local Web UI.
+This document defines the **v5 architecture** for **LANShare**, a peer-to-peer multi-process LAN file-sharing application written in Go 1.27 for Windows (`//go:build windows` for OS-specific files) with a zero-dependency local Web UI.
 
 ---
 
 ## 1. Governance & Engineering Rules
 
-### 1.1 Session Recovery & Log Update Rule (Mandatory)
-At the end of every step or before stopping, update:
-- `docs/logs/STATE.md` — concise current snapshot (active prompt/step, status, last commit, last verified test command, exact next action, open blockers).
-- `docs/logs/DECISIONS.md` — append any new or changed technical/scope decision with date, rationale, and affected files.
-- `docs/logs/HISTORY.md` — append chronological work summary, files touched, verification commands, and issues/fixes.
-
-This ensures any session can resume cleanly after power loss or restart.
+### 1.1 Build logs
+The step-by-step logs kept during the original build (state, decisions, history) are archived in `docs/history/build-logs/`. They describe the code as it was then; this document and the code are current.
 
 ### 1.2 Global Protocol Evolution Rule (Mandatory)
-**Any protocol gap discovered during implementation or testing MUST be resolved by updating `internal/protocol`, its unit/round-trip tests, and this `ARCHITECTURE.md` — never by introducing ad-hoc side-channel workarounds or undocumented payload hacks.**
+**Any protocol gap discovered during implementation or testing MUST be resolved by updating `internal/protocol`, its unit/round-trip tests, and this document (`docs/architecture.md`) — never by introducing ad-hoc side-channel workarounds or undocumented payload hacks.**
 
 ### 1.3 Local-Only Workflow Rule
 All development and git checkpoints stay strictly local inside `e:\Anti-Gravity\CanYou` (`git add -A` / `git commit` only; no remotes or external uploads).
@@ -94,24 +89,27 @@ Dependencies flow strictly downward (no circular imports):
 | `internal/lifecycle` | Graceful shutdown `Coordinator` using `signal.NotifyContext` (`SIGINT`, `SIGTERM`, Windows Ctrl+C) and `sync.WaitGroup` to stop HTTP/UDP/TCP listeners, cancel active contexts, stop/reap workers via Job Object, and log shutdown steps with `pid`/`ppid`. | Member 2 |
 | `internal/transfer` | Pure stream & protocol handlers (`SendFile`/`ReceiveFile` with `SetDeadline` + `io.TeeReader` SHA-256, `ExchangeHello`, `RequestFileList`/`ServeListResponse`, `SendPushOffer`/`HandlePushOffer`) plus the parent single-`select` `Supervisor` loop (`supervisor.go`) multiplexing control accepts, worker pipe events/reaper exits, offer-expiry ticker, and `ctx.Done()`, gating all `send`-direction workers with `SendSemaphore`, sending `REDIRECT{port, token}`, tracking `WorkerPID`, and persisting `history.jsonl`. | Member 1, Member 2 & Member 3 |
 | `internal/worker` | Child `--worker` runtime (`worker.go`): reads `run` JSON on `stdin` (cancels on `cancel` or `stdin` EOF), logs strictly to `os.Stderr`, emits NDJSON `listening`/`progress`/`completed`/`failed` on `stdout`; `listen` mode binds `:0`, enforces single-accept, control-peer IP verification, constant-time `TOKEN_AUTH{transfer_id, token}`, and connect timeout; `dial` mode dials redirected port and authenticates. | Member 2 & Member 3 |
-| `internal/web` | Go 1.22+ `net/http` + `//go:embed` local Web UI & REST/SSE server bound to `127.0.0.1` by default, guarded by `internal/security` `Host`/`Origin`/POST `X-LANShare-Client: 1` middleware, streaming multipart uploads via `http.MaxBytesReader` into `outbox/`, and serving the offline vanilla HTML/CSS/JS UI. | Member 3 |
+| `internal/web` | Go 1.27 `net/http` + `//go:embed` local Web UI & REST/SSE server bound to `127.0.0.1` by default, guarded by `internal/security` `Host`/`Origin`/POST `X-LANShare-Client: 1` middleware, streaming multipart uploads via `http.MaxBytesReader` into `outbox/`, and serving the offline vanilla HTML/CSS/JS UI. | Member 3 |
 | `internal/app` | Top-level `Node` orchestrator wiring all subsystems (`config`, `syncstate`, `storage`, `discovery`, `transfer.Supervisor`, `progress.Broker`, `lifecycle.Coordinator`, `web.Server`) via `Node.Start(ctx)` and `Node.Stop()`. | Shared |
 
 ### 3.1 Repository Directory Tree
 
 ```text
 .
-├── .gitignore
+├── .github/workflows/ci.yml   # Windows CI running scripts/check.ps1 -Race
+├── AGENTS.md
+├── README.md
 ├── go.mod
-├── PROJECT_CONTEXT.md
-├── ARCHITECTURE.md
-├── OS_MAPPING.md
+├── scripts/check.ps1         # gofmt, vet, staticcheck, tests
 ├── docs/
+│   ├── architecture.md       # this file
+│   ├── os-mapping.md
+│   ├── project-context.md
+│   ├── lab-guide.md
+│   ├── development.md
 │   ├── proposal.md
-│   └── logs/
-│       ├── STATE.md
-│       ├── DECISIONS.md
-│       └── HISTORY.md
+│   ├── media/ui.png
+│   └── history/build-logs/   # archived build-time STATE, DECISIONS, HISTORY
 ├── cmd/
 │   └── lanshare/
 │       ├── main.go               # CLI entrypoint wiring lifecycle.WatchSignals, app.Node (normal mode), and worker.RunWithOptions (--worker)
@@ -179,7 +177,7 @@ Dependencies flow strictly downward (no circular imports):
     │   ├── worker.go             # Run(ctx, in, out) for --worker (single attempt; listen/dial, single-accept, peer-IP check, ConstantTimeCompare TOKEN_AUTH, timeout, stdin cancel/EOF)
     │   └── worker_test.go        # End-to-end worker, token auth, wrong-IP rejection, connect timeout, and stdin cancel/EOF tests
     ├── web/
-    │   ├── server.go             # Go 1.22+ net/http + //go:embed UI server, streaming multipart push (MaxBytesReader), security middleware & SSE /api/events
+    │   ├── server.go             # Go 1.27 net/http + //go:embed UI server, streaming multipart push (MaxBytesReader), security middleware & SSE /api/events
     │   ├── server_test.go        # httptest API, security, multipart limit, and live SSE snapshot/event tests
     │   └── static/
     │       ├── index.html        # Offline vanilla HTML dashboard + native <dialog> incoming offer modal
@@ -197,7 +195,7 @@ Dependencies flow strictly downward (no circular imports):
 
 ## 4. `internal/app` Incremental Wiring (`Node.Start` / `Node.Stop`)
 
-`internal/app.Node` is the single composition root. It is structured with optional/pluggable subsystem slots so each development prompt can wire one layer at a time while keeping the binary buildable and integration-testable at every commit.
+`app.Node` (`internal/app/node.go`) is the single composition root. It is structured with optional/pluggable subsystem slots so each development prompt can wire one layer at a time while keeping the binary buildable and integration-testable at every commit.
 
 ### 4.1 `NodeConfig`
 Populated from CLI flags:
@@ -217,9 +215,9 @@ Each phase initializes cleanly and exposes bound addresses/state to subsequent p
 
 1. **Filesystem Bootstrap (`internal/storage`)**: Ensure `<data-dir>/{shared,downloads,outbox,history}` exist and are writable; clean up orphaned stale `.part` files if safe.
 2. **Lifecycle & OS Containment (`internal/lifecycle`)**: Create Windows Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, start signal listener (`SIGINT`/`SIGTERM`), initialize child process registry.
-3. **Synchronization & History (`internal/syncx`, `internal/history`)**: Initialize the Win32 upload semaphore (`maxUploads`) and open/validate `history/history.jsonl`.
-4. **Worker Supervisor (`internal/worker`)**: Bind supervisor to `lifecycle` (for Job Object assignment & reaping), upload semaphore (for `send`-direction gating), transfer state store, and `history` writer.
-5. **TCP Control Server (`internal/transport`)**: Bind TCP control listener on `:<port>` (supports `:0` in tests so actual bound port is discovered before advertising), attach handlers for `LIST_REQ`, `PULL_REQ`, `PUSH_OFFER`.
+3. **Synchronization & History (`internal/syncstate`, `internal/storage/history.go`)**: Initialize the upload `SendSemaphore` (`maxUploads`, a buffered channel) and open/validate `history/history.jsonl`.
+4. **Worker Supervisor (`internal/transfer/supervisor.go`, `internal/ipc`)**: Bind supervisor to `lifecycle` (for Job Object assignment & reaping), upload semaphore (for `send`-direction gating), transfer state store, and `history` writer.
+5. **TCP Control Server (`internal/transfer/control.go`)**: Bind TCP control listener on `:<port>` (supports `:0` in tests so actual bound port is discovered before advertising), attach handlers for `LIST_REQ`, `PULL_REQ`, `PUSH_OFFER`.
 6. **Discovery Service (`internal/discovery`)**: Register static `--peer` entries, bind UDP discovery socket on `:<discovery-port>` (when enabled), begin broadcasting beacons containing `NodeID`, `Name`, and actual bound `ControlPort`.
 7. **Web UI & SSE Server (`internal/web`)**: Bind local HTTP server on `--ui-addr` (`127.0.0.1:8080` or `127.0.0.1:0` in tests), attach read/action callbacks to `Node`.
 8. **Runtime Metadata (`runtime.json`)**: Atomically write `<data-dir>/runtime.json` with `{pid, node_id, name, control_addr, discovery_port, ui_addr, data_dir, started_at}` for CLI diagnostics and automated integration tests.
