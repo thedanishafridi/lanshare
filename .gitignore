@@ -1,0 +1,2 @@
+# Ignore temporary recovery scratch files while keeping STATE.md, DECISIONS.md, and HISTORY.md tracked
+docs/logs/*.tmp

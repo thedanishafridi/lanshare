@@ -1,0 +1,25 @@
+# Activity History
+
+Chronological activity log recording updates, completed steps, verification runs, files touched, and unexpected issues/fixes.
+
+---
+
+## 2026-12-17 — Init: Add Recovery Logs
+
+- **Step**: Pre-Prompt 0 (Recovery logs scaffolding)
+- **Summary**:
+  - Initialized git repository in the empty workspace.
+  - Added `.gitignore` rule for `docs/logs/*.tmp` while keeping `STATE.md`, `DECISIONS.md`, and `HISTORY.md` tracked.
+  - Created `docs/logs/STATE.md`, `docs/logs/DECISIONS.md`, and `docs/logs/HISTORY.md`.
+  - Recorded reminder for Prompt 0 to add the session-recovery update rule to `ARCHITECTURE.md` (file not yet present).
+- **Files Touched**:
+  - `.gitignore` (created)
+  - `docs/logs/STATE.md` (created)
+  - `docs/logs/DECISIONS.md` (created)
+  - `docs/logs/HISTORY.md` (created)
+- **Verification / Test Runs**:
+  - `go vet ./...`: Skipped — no Go files exist yet (`go` not on `PATH`).
+  - `gofmt -l .`: Not run — no `.go` files exist yet (`gofmt` not on `PATH`).
+- **Issues & Notes**:
+  - Workspace had no `.git` repository yet; ran `git init` before committing.
+  - `go` / `gofmt` were not found on `PATH`; noted in `STATE.md` for upcoming Go steps.
