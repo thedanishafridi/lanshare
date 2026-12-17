@@ -66,3 +66,16 @@ Append-only record of key technical and scope choices so context is not re-debat
   - Updated `ARCHITECTURE.md` with Pull and Push Mermaid sequence diagrams matching `internal/protocol` (following the Global Protocol Evolution Rule).
 - **Rationale**: Single source of truth across networking, worker process supervision, and Web UI layers eliminates schema drift and enforces strict decoding against malformed/truncated inputs.
 - **Files Affected**: `internal/protocol/*`, `ARCHITECTURE.md`, `docs/logs/{STATE.md,DECISIONS.md,HISTORY.md}`
+
+---
+
+## 2026-12-17 — Prompt 3: Windows NTFS Junction Resolution & Local HTTP Security Guards
+
+- **Date**: 2026-12-17
+- **Topic**: Combined `os.Readlink` + `filepath.EvalSymlinks` root jailing, NTFS case-insensitive conflicts, and local HTTP anti-CSRF policy
+- **Decision**:
+  - Combine component-wise `os.Readlink` expansion with nearest-existing-ancestor `filepath.EvalSymlinks` inside `internal/security/path.go` and `listing.go`.
+  - Enforce forward-slash relative-path-only listings (`LIST_RESP` / `/api/peers/{id}/files`), strict Windows filename/reserved-device-name (`CON`–`LPT9`, with/without extensions) checks, max file size limits, and NTFS case-insensitive conflict handling (`rename` with ` (N)` suffix, `overwrite`, `reject`).
+  - Enforce loopback `Host`, loopback `Origin` (when present), and `X-LANShare-Client: 1` strictly on mutating `POST` requests (exempting `GET` / `EventSource`).
+- **Rationale**: On Go 1.23+ (verified on Go 1.27.5 on Windows), `filepath.EvalSymlinks` does not follow NTFS directory junctions (`IO_REPARSE_TAG_MOUNT_POINT`), whereas `os.Readlink` resolves them. Combining `os.Readlink` expansion with `filepath.EvalSymlinks` closes a real Windows junction-escape bypass.
+- **Files Affected**: `internal/security/*`, `ARCHITECTURE.md`, `docs/logs/{STATE.md,DECISIONS.md,HISTORY.md}`

@@ -85,6 +85,7 @@ Dependencies flow strictly downward (no circular imports):
 | `internal/model` | Domain structs (`Peer`, `FileEntry`, `IncomingOffer` with ~60s TTL, `TransferJob` with stable `TransferID` & `WorkerPID`, `ProgressEvent`, `HistoryRecord`), `TransferState` finite state machine & transition validation, and `crypto/rand` RFC 4122 UUID v4 generator. | Shared |
 | `internal/config` | `Config`, `DataDirs` (`shared/`, `downloads/`, `outbox/`, `history/`), repeatable `--peer` flag parsing & validation, and `slog` logger factory writing to `os.Stderr` with `pid` and `ppid`. | Shared |
 | `internal/protocol` | Wire framing, control & data message structs, UDP discovery beacon schema, constants, validation & limits. Zero business-logic dependencies. | Member 1 |
+| `internal/security` | Windows-safe path jailing (`EvalSymlinks` + nearest-ancestor containment), relative-path-only listing sanitizer, Windows filename/reserved-name validation & sanitization, max file size & NTFS case-insensitive conflict policy (`rename`/`overwrite`/`reject`), and local HTTP `Host`/`Origin`/`X-LANShare-Client: 1` middleware. | Shared |
 | `internal/syncx` | OS synchronization primitives (`//go:build windows`): Win32 kernel `Semaphore` (`CreateSemaphoreW`/`WaitForSingleObject`/`ReleaseSemaphore`) and file locking (`LockFileEx`/`UnlockFileEx`). | Member 2 |
 | `internal/storage` | Safe path resolution (jailed to `shared/`, `downloads/`, `outbox/`), directory listing, `.part` temp writer, `Sync()` (`FlushFileBuffers`), atomic rename, streaming SHA-256 helper. | Member 3 |
 | `internal/history` | Thread-safe & multi-process-safe (`LockFileEx`) append/read store for `<data-dir>/history/history.jsonl`. | Member 3 |
@@ -132,6 +133,13 @@ Dependencies flow strictly downward (no circular imports):
     │   ├── ipc.go                # NDJSON stdin/stdout ParentCommand (run/cancel) & WorkerEvent (listening/progress/completed/failed)
     │   ├── http.go               # Local HTTP routes & SSE contracts (snapshot/peers/offer/progress/transfer_done/history)
     │   └── protocol_test.go      # Round-trip, truncation, invalid type, malformed JSON tests
+    ├── security/
+    │   ├── path.go               # EvalSymlinks + nearest-ancestor root jail (blocks .., symlinks, NTFS junctions)
+    │   ├── filename.go           # Windows illegal/control char, trailing dot/space & reserved device name guards
+    │   ├── policy.go             # Max file size checks & NTFS case-insensitive conflict policy (rename/overwrite/reject)
+    │   ├── listing.go            # Relative-path-only LIST_RESP / /api/peers/{id}/files sanitizer & ListSharedFiles
+    │   ├── http.go               # Loopback Host/Origin validation & X-LANShare-Client: 1 POST-only middleware
+    │   └── security_test.go      # Traversal, junction/symlink, listing, reserved name, NTFS collision, HTTP tests
     ├── syncx/                    # (Upcoming) Win32 Semaphore & LockFileEx (//go:build windows)
     ├── storage/                  # (Upcoming) Jailed file ops, .part + fsync + atomic rename, SHA-256
     ├── history/                  # (Upcoming) Locked history/history.jsonl store
@@ -432,3 +440,9 @@ Bound to `--ui-addr` (default `127.0.0.1:8080`), serving embedded/static vanilla
   - `progress` — Live `ProgressEvent` (bytes, speed, ETA, `worker_pid`, state)
   - `transfer_done` — Terminal transfer update (`completed` / `failed` / `cancelled`)
   - `history` — Updated transfer history (`HistoryResponse`)
+
+### Local HTTP & Filesystem Security Controls (`internal/security`)
+- **Filesystem Containment**: All `shared/`, `downloads/`, and `outbox/` paths pass through `ResolveWithinRoot` / `ResolveSafeFilePath` using `filepath.EvalSymlinks` (resolving the nearest existing ancestor when leaf/subpaths do not exist yet) to block `..` traversal, absolute/UNC paths, and symlink/NTFS-junction escapes.
+- **Relative-Path-Only Listings**: `ListSharedFiles` and `SanitizeListing` guarantee that `LIST_RESP` and `GET /api/peers/{id}/files` return only normalized forward-slash paths relative to `shared/`, never absolute filesystem paths.
+- **Windows Filenames & NTFS Conflicts**: `ValidateFilename` / `SanitizeFilename` guard illegal characters (`<>:"/\|?*`), ASCII control chars, trailing dots/spaces, and Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, case-insensitive with or without extensions). `ResolveConflictPath` enforces `rename` (numeric suffix), `overwrite`, or `reject` using NTFS case-insensitive matching.
+- **Local HTTP CSRF & DNS-Rebinding Protection**: `LocalHTTPMiddleware` requires a loopback `Host` (matching UI port), validates `Origin` (when present) matches the loopback UI origin, and requires `X-LANShare-Client: 1` on mutating `POST` requests only (leaving `GET` and `EventSource` SSE requests open to standard browser navigation/streams).

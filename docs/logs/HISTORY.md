@@ -141,3 +141,28 @@ Chronological activity log recording updates, completed steps, verification runs
 - **Issues & Notes**:
   - `gofmt -l .` initially flagged struct tag alignment in `internal/protocol/http.go`; fixed via `gofmt -w ./internal/protocol` and re-verified.
   - Stayed strictly within allowed scope (`internal/protocol`, `ARCHITECTURE.md`, `docs/logs/`).
+
+---
+
+## 2026-12-17 — Prompt 3: Security Hardening, Relative Listing Paths, and Local HTTP Checks
+
+- **Step**: Prompt 3
+- **Summary**:
+  - Implemented `internal/security/path.go`: `ResolveWithinRoot` and `ResolveSafeFilePath` using component-wise `os.Readlink` + nearest-existing-ancestor `filepath.EvalSymlinks` to block `..` traversal, absolute/UNC paths, symlinks, and NTFS directory junctions escaping the allowed root.
+  - Implemented `internal/security/filename.go`: `IsReservedWindowsName`, `ValidateFilename`, `SanitizeFilename`, and `SplitStemAndExt` blocking/cleaning illegal chars (`<>:"/\|?*`), ASCII control chars, trailing dots/spaces, and Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, case-insensitive with or without extensions).
+  - Implemented `internal/security/policy.go`: `ValidateFileSize` and `ResolveConflictPath` (`rename`, `overwrite`, `reject`) with NTFS case-insensitive collision detection.
+  - Implemented `internal/security/listing.go`: `NormalizeListingRelPath`, `ValidateListingRelPath`, `SanitizeListing`, and `ListSharedFiles` guaranteeing relative forward-slash paths only in `LIST_RESP` and `/api/peers/{id}/files`.
+  - Implemented `internal/security/http.go`: `ValidateLocalRequest` and `LocalHTTPMiddleware` enforcing loopback `Host`, loopback `Origin` (when present), and `X-LANShare-Client: 1` on mutating `POST` requests only (not `GET` / `EventSource`).
+  - Wrote unit tests in `internal/security/security_test.go` using `t.TempDir()` (including live Windows NTFS junction escape tests via `mklink /J`).
+  - Updated `ARCHITECTURE.md` and `docs/logs/`.
+- **Files Touched**:
+  - `internal/security/path.go`, `internal/security/filename.go`, `internal/security/policy.go`, `internal/security/listing.go`, `internal/security/http.go`, `internal/security/security_test.go` (created)
+  - `ARCHITECTURE.md` (updated)
+  - `docs/logs/STATE.md`, `docs/logs/DECISIONS.md`, `docs/logs/HISTORY.md` (updated)
+- **Verification / Test Runs**:
+  - `go test -race ./internal/security/...`: PASS
+  - `go vet ./...`: PASS
+  - `gofmt -l .`: empty
+- **Issues & Notes**:
+  - Real Windows NTFS junction testing (`mklink /J`) revealed that Go 1.27's `filepath.EvalSymlinks` does not follow NTFS mount-point junctions (`IO_REPARSE_TAG_MOUNT_POINT`), while `os.Readlink` does. Added `expandLinksAndJunctions` using `os.Readlink` ahead of `filepath.EvalSymlinks` and updated `ListSharedFiles` to guard junctions as well as symlinks; all tests subsequently passed with `-race`.
+  - Stayed strictly within allowed scope (`internal/security`, `ARCHITECTURE.md`, `docs/logs/`).

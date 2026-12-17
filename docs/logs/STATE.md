@@ -1,11 +1,11 @@
 # Session State
 
-- **Active Step / Prompt**: Prompt 2 — Wire Protocol, IPC Envelopes, HTTP/SSE Contracts, and Sequence Diagrams
-- **Current Task**: Implement `internal/protocol/` (UDP beacon, TCP framing & messages, worker NDJSON IPC, HTTP/SSE contracts), unit tests, and Pull/Push Mermaid sequence diagrams in `ARCHITECTURE.md`
+- **Active Step / Prompt**: Prompt 3 — Security Hardening, Relative Listing Paths, and Local HTTP Checks
+- **Current Task**: Implement `internal/security/` (root-jailed path resolution blocking traversal/symlinks/NTFS junctions, relative-path-only listings, Windows filename & reserved device name sanitization, max file size & NTFS case-insensitive conflict policies, and local HTTP Host/Origin/POST-header middleware), unit tests, and docs updates
 - **Status**: `done`
-- **Last Completed Commit**: `f75bfdb` -> next commit: `prompt 2: wire protocol, sequence diagrams, and HTTP/SSE contracts`
-- **Last Verified Test Command**: `go test -race ./internal/protocol/...` (PASS), `go vet ./...` (PASS), `gofmt -l .` (empty)
-- **Exact Next Action**: Proceed to Prompt 3 (implement next subsystem strictly locally per `ARCHITECTURE.md`).
+- **Last Completed Commit**: `6b0696c` -> next commit: `prompt 3: security hardening, relative listing paths, and HTTP checks`
+- **Last Verified Test Command**: `go test -race ./internal/security/...` (PASS), `go vet ./...` (PASS), `gofmt -l .` (empty)
+- **Exact Next Action**: Proceed to Prompt 4 (implement next subsystem strictly locally per `ARCHITECTURE.md`).
 - **Constraints**:
   - Local-only git checkpoints (`git init` / `git add -A` / `git commit`); never add remotes, push to GitHub, upload files, or interact with the `critech` account.
   - Mandatory log updates at the end of every step (`docs/logs/{STATE.md,DECISIONS.md,HISTORY.md}`).
