@@ -28,8 +28,12 @@ import (
 var staticAssets embed.FS
 
 const (
-	// DefaultMaxUploadBytes caps multipart POST /api/transfers/push uploads.
-	DefaultMaxUploadBytes int64 = 2 << 30 // 2 GiB
+	// DefaultMaxUploadBytes caps multipart POST /api/transfers/push uploads. It derives from
+	// security.DefaultMaxFileSize (the limit receivers enforce) plus room for the multipart
+	// envelope, so the UI never accepts a file the peer would reject, or refuses one it allows.
+	DefaultMaxUploadBytes int64 = security.DefaultMaxFileSize + multipartOverheadBytes
+
+	multipartOverheadBytes int64 = 1 << 20
 
 	sseKeepAliveInterval = 20 * time.Second
 )

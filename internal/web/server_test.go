@@ -452,3 +452,13 @@ func TestWebSSESnapshotAndLiveEvents(t *testing.T) {
 		t.Fatalf("expected 0 SSE subscribers after disconnect, got %d", got)
 	}
 }
+
+// The UI upload cap must come from the same limit receivers enforce, not a second number.
+func TestDefaultMaxUploadBytesDerivesFromSecurityFileLimit(t *testing.T) {
+	if DefaultMaxUploadBytes < security.DefaultMaxFileSize {
+		t.Fatalf("upload cap %d is below the receiver file limit %d", DefaultMaxUploadBytes, security.DefaultMaxFileSize)
+	}
+	if over := DefaultMaxUploadBytes - security.DefaultMaxFileSize; over > 4<<20 {
+		t.Fatalf("upload cap exceeds the file limit by %d bytes, want only multipart overhead", over)
+	}
+}
