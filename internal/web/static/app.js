@@ -521,62 +521,57 @@
       els.sseStatus.textContent = 'Live (SSE)';
     });
 
-    es.addEventListener('snapshot', (e) => {
-      try { applySnapshot(JSON.parse(e.data)); } catch (_) {}
-    });
-
-    es.addEventListener('peers', (e) => {
-      try {
-        const payload = JSON.parse(e.data);
-        state.peers = payload.peers || [];
-        renderPeers();
-      } catch (_) {}
-    });
-
-    es.addEventListener('offer', (e) => {
-      try {
-        const offer = JSON.parse(e.data);
-        state.offers = state.offers.filter((o) => o.transfer_id !== offer.transfer_id);
-        state.offers.push(offer);
-        syncOfferModal();
-      } catch (_) {}
-    });
-
-    es.addEventListener('progress', (e) => {
-      try {
-        const ev = JSON.parse(e.data);
-        const existing = state.transfers.get(ev.transfer_id);
-        if (existing) {
-          existing.bytes_transferred = ev.bytes_transferred;
-          existing.file_size = ev.total_bytes || existing.file_size;
-          existing.speed_bps = ev.speed_bps;
-          existing.eta_seconds = ev.eta_seconds;
-          if (ev.worker_pid) existing.worker_pid = ev.worker_pid;
-          if (ev.state) existing.state = ev.state;
-          renderTransfers();
-        } else {
-          refreshState().catch(() => {});
+    // One bad SSE message must not stop the stream; log it so it is visible in DevTools.
+    const onEvent = (name, handle) => {
+      es.addEventListener(name, (e) => {
+        try {
+          handle(JSON.parse(e.data));
+        } catch (err) {
+          console.warn(`lanshare: bad "${name}" event`, err);
         }
-      } catch (_) {}
+      });
+    };
+    const resync = () => refreshState().catch((err) => console.warn('lanshare: state refresh failed', err));
+
+    onEvent('snapshot', applySnapshot);
+
+    onEvent('peers', (payload) => {
+      state.peers = payload.peers || [];
+      renderPeers();
     });
 
-    es.addEventListener('transfer_done', (e) => {
-      try {
-        const payload = JSON.parse(e.data);
-        if (payload.job) {
-          state.transfers.set(payload.transfer_id, payload.job);
-          renderTransfers();
-        }
-        refreshState().catch(() => {});
-      } catch (_) {}
+    onEvent('offer', (offer) => {
+      state.offers = state.offers.filter((o) => o.transfer_id !== offer.transfer_id);
+      state.offers.push(offer);
+      syncOfferModal();
     });
 
-    es.addEventListener('history', (e) => {
-      try {
-        const payload = JSON.parse(e.data);
-        state.history = payload.records || [];
-        renderHistory();
-      } catch (_) {}
+    onEvent('progress', (ev) => {
+      const existing = state.transfers.get(ev.transfer_id);
+      if (existing) {
+        existing.bytes_transferred = ev.bytes_transferred;
+        existing.file_size = ev.total_bytes || existing.file_size;
+        existing.speed_bps = ev.speed_bps;
+        existing.eta_seconds = ev.eta_seconds;
+        if (ev.worker_pid) existing.worker_pid = ev.worker_pid;
+        if (ev.state) existing.state = ev.state;
+        renderTransfers();
+      } else {
+        resync();
+      }
+    });
+
+    onEvent('transfer_done', (payload) => {
+      if (payload.job) {
+        state.transfers.set(payload.transfer_id, payload.job);
+        renderTransfers();
+      }
+      resync();
+    });
+
+    onEvent('history', (payload) => {
+      state.history = payload.records || [];
+      renderHistory();
     });
 
     es.addEventListener('error', () => {
