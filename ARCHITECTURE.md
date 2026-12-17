@@ -86,14 +86,16 @@ Dependencies flow strictly downward (no circular imports):
 | `internal/config` | `Config`, `DataDirs` (`shared/`, `downloads/`, `outbox/`, `history/`), repeatable `--peer` flag parsing & validation, and `slog` logger factory writing to `os.Stderr` with `pid` and `ppid`. | Shared |
 | `internal/protocol` | Wire framing, control & data message structs, UDP discovery beacon schema, constants, validation & limits. Zero business-logic dependencies. | Member 1 |
 | `internal/security` | Windows-safe path jailing (`EvalSymlinks` + nearest-ancestor containment), relative-path-only listing sanitizer, Windows filename/reserved-name validation & sanitization, max file size & NTFS case-insensitive conflict policy (`rename`/`overwrite`/`reject`), and local HTTP `Host`/`Origin`/`X-LANShare-Client: 1` middleware. | Shared |
-| `internal/syncx` | OS synchronization primitives (`//go:build windows`): Win32 kernel counting `Semaphore` (`CreateSemaphoreW`/`WaitForSingleObject`/`ReleaseSemaphore`) gating concurrent `send`-direction workers. | Member 2 |
+| `internal/syncstate` | Thread-safe (`sync.RWMutex`) runtime state store: multi-address peer table keyed by `PeerID` with heartbeat/TTL expiry, pending offers map with TTL & control-disconnect cleanup, active transfer job registry (`TransferID`, `WorkerPID`), lock-free snapshot getters (`PeersSnapshot`, `TransfersSnapshot`, `OffersSnapshot`), and channel-based `SendSemaphore` gating every `send`-direction worker. | Member 2 |
+| `internal/ipc` | Windows child worker process spawner & supervisor (`//go:build windows`): `os/exec` with `CREATE_NEW_PROCESS_GROUP`, Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), NDJSON `stdin`/`stdout` IPC pipes with child `slog` strictly on `stderr`, graceful `cancel` + `stdin`-EOF with `Kill()` escalation, and unconditional `cmd.Wait()` reaper classifying non-zero exits as retryable. | Member 2 |
 | `internal/storage` | Dedicated `.lock` file manager (`windows.LockFileEx`/`UnlockFileEx` in `//go:build windows`, NEVER locking `.part` or target data files directly), `SharedIndexer` with lazy SHA-256 caching keyed by `(relPath, size, modTimeUnix)`, `.part` + `.meta.json` staging with `f.Sync()`, handle-close-before-rename, sharing-violation retries, and `history/history.jsonl` store guarded by `history/history.lock`. | Member 3 & Member 2 |
 | `internal/discovery` | UDP broadcast announcer/listener, peer table with TTL expiry, manual `--peer` and Web UI `ip:port` peer registration. | Member 1 |
-| `internal/lifecycle` | Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), OS signal watcher (`SIGINT`/`SIGTERM`), child PID tracking, `Wait` reaping, graceful/forced child shutdown, `runtime.json` lifecycle. | Member 2 |
-| `internal/worker` | Self-exec `--worker` launcher, stdin/stdout NDJSON IPC, passive `:0` redirect listener (single-accept, source-IP verification, one-time token bound to `TransferID`, connect timeout), active dialer, send/receive chunk loops, SHA-256 verification. | Member 2 & Member 3 |
-| `internal/transport` | Parent TCP control server & client (`LIST`, `PULL_REQ`, `PUSH_OFFER`, `PUSH_ACCEPT`/`REJECT`, `REDIRECT`), connection timeouts, framing I/O. | Member 1 |
-| `internal/web` | Local HTTP server (`127.0.0.1:8080`), REST endpoints, SSE live event stream, drag-and-drop upload staging to `outbox/`, embedded/static vanilla JS assets (`web/static`). | Member 3 |
-| `internal/app` | Top-level `Node` orchestrator wiring all subsystems incrementally via `Node.Start(ctx)` and `Node.Stop(ctx)`. | Shared |
+| `internal/progress` | Fan-out SSE event `Broker` with per-subscriber bounded queues, ~10/sec per-job intermediate progress throttling, EMA speed & ETA calculation, slow-subscriber intermediate coalescing, and guaranteed preservation of terminal events (`completed`, `failed`, `cancelled`). | Member 3 |
+| `internal/lifecycle` | Graceful shutdown `Coordinator` using `signal.NotifyContext` (`SIGINT`, `SIGTERM`, Windows Ctrl+C) and `sync.WaitGroup` to stop HTTP/UDP/TCP listeners, cancel active contexts, stop/reap workers via Job Object, and log shutdown steps with `pid`/`ppid`. | Member 2 |
+| `internal/transfer` | Pure stream & protocol handlers (`SendFile`/`ReceiveFile` with `SetDeadline` + `io.TeeReader` SHA-256, `ExchangeHello`, `RequestFileList`/`ServeListResponse`, `SendPushOffer`/`HandlePushOffer`) plus the parent single-`select` `Supervisor` loop (`supervisor.go`) multiplexing control accepts, worker pipe events/reaper exits, offer-expiry ticker, and `ctx.Done()`, gating all `send`-direction workers with `SendSemaphore`, sending `REDIRECT{port, token}`, tracking `WorkerPID`, and persisting `history.jsonl`. | Member 1, Member 2 & Member 3 |
+| `internal/worker` | Child `--worker` runtime (`worker.go`): reads `run` JSON on `stdin` (cancels on `cancel` or `stdin` EOF), logs strictly to `os.Stderr`, emits NDJSON `listening`/`progress`/`completed`/`failed` on `stdout`; `listen` mode binds `:0`, enforces single-accept, control-peer IP verification, constant-time `TOKEN_AUTH{transfer_id, token}`, and connect timeout; `dial` mode dials redirected port and authenticates. | Member 2 & Member 3 |
+| `internal/web` | Go 1.22+ `net/http` + `//go:embed` local Web UI & REST/SSE server bound to `127.0.0.1` by default, guarded by `internal/security` `Host`/`Origin`/POST `X-LANShare-Client: 1` middleware, streaming multipart uploads via `http.MaxBytesReader` into `outbox/`, and serving the offline vanilla HTML/CSS/JS UI. | Member 3 |
+| `internal/app` | Top-level `Node` orchestrator wiring all subsystems (`config`, `syncstate`, `storage`, `discovery`, `transfer.Supervisor`, `progress.Broker`, `lifecycle.Coordinator`, `web.Server`) via `Node.Start(ctx)` and `Node.Stop()`. | Shared |
 
 ### 3.1 Repository Directory Tree
 
@@ -112,7 +114,8 @@ Dependencies flow strictly downward (no circular imports):
 │       └── HISTORY.md
 ├── cmd/
 │   └── lanshare/
-│       └── main.go               # CLI entrypoint & slog (pid/ppid) bootstrap
+│       ├── main.go               # CLI entrypoint wiring lifecycle.WatchSignals, app.Node (normal mode), and worker.RunWithOptions (--worker)
+│       └── e2e_test.go           # Compiled-binary E2E (HELLO, LIST, PULL, PUSH accept/reject, SSE) and kill-sender-worker fault-injection tests
 └── internal/
     ├── model/
     │   ├── model.go              # Peer, FileEntry, IncomingOffer, TransferJob, ProgressEvent, HistoryRecord
@@ -139,19 +142,55 @@ Dependencies flow strictly downward (no circular imports):
     │   ├── listing.go            # Relative-path-only LIST_RESP / /api/peers/{id}/files sanitizer & ListSharedFiles
     │   ├── http.go               # Loopback Host/Origin validation & X-LANShare-Client: 1 POST-only middleware
     │   └── security_test.go      # Traversal, junction/symlink, listing, reserved name, NTFS collision, HTTP tests
-    ├── syncx/                    # (Upcoming) Win32 Upload Semaphore (//go:build windows)
+    ├── syncstate/
+    │   ├── state.go              # Peer table (multi-addr, TTL), pending offers (TTL + disconnect cleanup), transfer registry, snapshot getters
+    │   ├── semaphore.go          # Channel-based SendSemaphore gating every send-direction worker
+    │   └── syncstate_test.go     # Multi-goroutine -race stress tests
+    ├── ipc/
+    │   ├── job_windows.go        # Windows Job Object (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE) (//go:build windows)
+    │   ├── supervisor_windows.go # os/exec CREATE_NEW_PROCESS_GROUP spawner, NDJSON stdin/stdout, stderr slog, graceful cancel + Kill escalation, cmd.Wait reaper
+    │   └── ipc_test.go           # TestHelperProcess tests (stdout/stderr split, graceful stop, kill escalation, Job Object/EOF, non-zero exit)
     ├── storage/
     │   ├── lock_windows.go       # Dedicated <name>.lock / history.lock manager via windows.LockFileEx/UnlockFileEx + sharing-violation retries (//go:build windows)
     │   ├── indexer.go            # SharedIndexer (shared/) with lazy SHA-256 cache keyed by (relPath, size, modTimeUnix)
     │   ├── part.go               # .part + .meta.json staging, resume metadata validation, f.Sync(), close-before-rename atomic commit
     │   ├── history.go            # history/history.jsonl append/read store guarded by history/history.lock
     │   └── storage_test.go       # Lazy cache, resume mismatch, fsync/rename, history, and 2-process LockFileEx contention tests
-    ├── discovery/                # (Upcoming) UDP broadcast discovery & manual peer table
-    ├── lifecycle/                # (Upcoming) Windows Job Object, signals, child reaping, runtime.json
-    ├── worker/                   # (Upcoming) Self-exec --worker runtime, stdin/stdout NDJSON IPC, passive redirect
-    ├── transport/                # (Upcoming) Non-blocking TCP control server & client
-    ├── web/                      # (Upcoming) Local HTTP/SSE server & offline vanilla JS UI
-    └── app/                      # (Upcoming) Node.Start / Node.Stop incremental wiring
+    ├── discovery/
+    │   ├── udp_windows.go        # net.ListenConfig Control setting SO_REUSEADDR + SO_BROADCAST (//go:build windows)
+    │   ├── interfaces.go         # Active non-loopback IPv4 interface enumeration & broadcast computation with per-interface error isolation
+    │   ├── discovery.go          # Periodic UDP beacons, manual --peer targets, self-PeerID ignore, syncstate upsert & stale expiry
+    │   └── discovery_test.go     # Loopback UDP, SO_REUSEADDR multi-bind, interface isolation, self-ignore & expiry tests
+    ├── progress/
+    │   ├── broker.go             # Fan-out SSE Broker, ~10/sec throttling, EMA speed/ETA, slow-client coalescing & terminal preservation
+    │   └── broker_test.go        # Fan-out, EMA/throttling, and slow-client terminal preservation tests
+    ├── lifecycle/
+    │   ├── shutdown.go           # signal.NotifyContext + sync.WaitGroup ordered graceful shutdown Coordinator with pid/ppid slog
+    │   └── lifecycle_test.go     # Ordered shutdown, idempotency, and pid/ppid log verification tests
+    ├── transfer/
+    │   ├── stream.go             # SendFile & ReceiveFile (SetDeadline, io.TeeReader SHA-256, .part/.meta.json/.lock, HASH_REPORT/ACK/ERR)
+    │   ├── control.go            # ExchangeHello (HELLO) and RequestFileList/ServeListResponse (LIST_REQ/LIST_RESP via security)
+    │   ├── offer.go              # SendPushOffer & HandlePushOffer (PUSH_OFFER -> ACCEPT/REJECT, TTL & control-drop monitor)
+    │   ├── retry.go              # RetryPolicy (exponential backoff + jitter), SeedSHA256Prefix, and .part/.meta.json resume validation
+    │   ├── supervisor.go         # Single-select parent supervisor loop, parent-owned retry/hash-restart-once, auto-accept resume, redirect wiring
+    │   ├── retry_test.go         # Backoff/jitter and prefix SHA-256 unit tests
+    │   └── transfer_test.go      # net.Pipe & 127.0.0.1 TCP tests (HELLO, LIST, Send/Receive, resume, hash mismatch, TTL/drop)
+    ├── worker/
+    │   ├── worker.go             # Run(ctx, in, out) for --worker (single attempt; listen/dial, single-accept, peer-IP check, ConstantTimeCompare TOKEN_AUTH, timeout, stdin cancel/EOF)
+    │   └── worker_test.go        # End-to-end worker, token auth, wrong-IP rejection, connect timeout, and stdin cancel/EOF tests
+    ├── web/
+    │   ├── server.go             # Go 1.22+ net/http + //go:embed UI server, streaming multipart push (MaxBytesReader), security middleware & SSE /api/events
+    │   ├── server_test.go        # httptest API, security, multipart limit, and live SSE snapshot/event tests
+    │   └── static/
+    │       ├── index.html        # Offline vanilla HTML dashboard + native <dialog> incoming offer modal
+    │       ├── styles.css        # Zero-dependency dark LAN dashboard CSS + dialog:modal/::backdrop scroll containment
+    │       └── app.js            # Vanilla JS client: peer cards, drag-and-drop push, file browser, live transfers, offer TTL modal, history, SSE auto-reconnect
+    └── app/
+        ├── node.go               # Node.Start(ctx)/Stop() wiring config, syncstate, discovery, storage, transfer.Supervisor, progress.Broker, lifecycle.Coordinator, web.Server & runtime.json
+        ├── web_adapter.go        # Adapter connecting app.Node to internal/web.Backend
+        ├── node_test.go          # Loopback Node.Start/Stop, runtime.json, Broker/Lifecycle shutdown & live Web UI tests
+        ├── integration_test.go   # TestMain re-exec real-worker PULL, PUSH, and upload-semaphore gating tests
+        └── resume_retry_test.go  # 127.0.0.1 tests for resume offset, prefix SHA-256, metadata mismatch, hash restart-once, auto-accept & retry backoff
 ```
 
 ---
@@ -269,6 +308,12 @@ Every `listen`-role worker binding `0.0.0.0:0` enforces all four controls:
 - **Receive side**: Owns `<dest>.part` + `<dest>.meta.json` (`TransferID`, `Size`, `ModTimeUnix`, `BytesWritten`) inside `<data-dir>/downloads/` guarded by `<dest>.lock`. Validates `(TransferID, Size, ModTimeUnix)` before resuming at `offset`, seeks to `offset`, writes `CHUNK` frames, verifies computed SHA-256 against `HASH_REPORT.sha256` and total bytes:
   - **On match**: calls `f.Sync()` (`FlushFileBuffers` / `fsync`), closes the `.part` handle strictly BEFORE `os.Rename`, atomically renames `.part` to final destination (with NTFS conflict policy and brief Windows sharing-violation retries), removes `.meta.json`, unlocks `<dest>.lock`, sends `ACK{ok: true}`, emits `completed{sha256}`.
   - **On mismatch / I/O error / disconnect**: closes `.part` handle, deletes `.part` + `.meta.json` on hash mismatch/cancel (or preserves them after `f.Sync()` on transient disconnect for verified resume), unlocks `<dest>.lock`, sends `ERR`, emits `failed{error}`.
+
+### 6.5 Resumable Transfers & Parent-Owned Retry (`internal/transfer/retry.go`, `supervisor.go`)
+- **Single-Attempt Workers / Parent-Owned Retry**: Each `--worker` child executes exactly one attempt. The **parent supervisor** owns retry decisions, keeps `TransferID` stable across retries, applies exponential backoff with jitter (`RetryPolicy`), and drives `retrying -> handshaking -> transferring / failed` transitions (preventing double retries).
+- **Verified Resume & Prefix SHA-256 Seeding**: Before resuming (`offset > 0`), the receiver validates `.part` + `.meta.json` (`TransferID`, `Size`, `ModTimeUnix`) under `<file>.lock`, passes `offset` in `PULL_REQ` or `ACCEPT`, and both sender and receiver re-read `[0:offset)` through SHA-256 (`SeedSHA256Prefix` / `SendFile` / `ReceiveFile`) before streaming `[offset:size)` so the final digest always matches the full file.
+- **Hash-Mismatch Restart-Once**: If final SHA-256 verification fails, `.part` + `.meta.json` are deleted and the parent restarts **once** from offset `0` with the same `TransferID`; a second failure marks the job `failed` and writes a single terminal `HistoryRecord` to `history.jsonl`.
+- **Auto-Accept on Matching Resumed Push Offers**: Incoming `PUSH_OFFER` frames whose `(TransferID, Size, ModTimeUnix)` match an existing `.part` + `.meta.json` auto-accept immediately with `ACCEPT{offset: BytesWritten}` without re-prompting the human (whereas same-`TransferID` metadata mismatches are rejected with `RESUME_META_MISMATCH`).
 
 ---
 

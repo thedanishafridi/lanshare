@@ -1,11 +1,16 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 
+	"lanshare/internal/app"
 	"lanshare/internal/config"
+	"lanshare/internal/lifecycle"
+	"lanshare/internal/worker"
 )
 
 func main() {
@@ -19,21 +24,50 @@ func main() {
 	}
 
 	if cfg.Worker {
-		logger.Info("lanshare worker mode initialized (runtime wired in upcoming prompt)")
+		workerCtx, stop := lifecycle.WatchSignals(context.Background())
+		defer stop()
+		if err := worker.RunWithOptions(workerCtx, os.Stdin, os.Stdout, worker.Options{
+			DefaultDataDir: cfg.DataDir,
+			Logger:         logger,
+		}); err != nil {
+			logger.Error("worker exited with error", "err", err)
+			os.Exit(1)
+		}
 		return
 	}
 
-	if err := cfg.Dirs.Ensure(); err != nil {
-		logger.Error("failed to initialize data directories", "data_dir", cfg.DataDir, "err", err)
+	opts := app.NodeOptions{
+		Logger:                    logger,
+		TCPListenHost:             strings.TrimSpace(os.Getenv("LANSHARE_BIND_HOST")),
+		DisableInterfaceBroadcast: os.Getenv("LANSHARE_DISABLE_IFACE_BROADCAST") == "1",
+	}
+
+	node, err := app.NewNode(cfg, opts)
+	if err != nil {
+		logger.Error("failed to create lanshare node", "err", err)
 		os.Exit(1)
 	}
 
-	logger.Info("lanshare node configuration loaded",
+	sigCtx, stopSignals := lifecycle.WatchSignals(context.Background())
+	defer stopSignals()
+
+	if err := node.Start(sigCtx); err != nil {
+		logger.Error("failed to start lanshare node", "err", err)
+		os.Exit(1)
+	}
+
+	logger.Info("lanshare ready",
+		"peer_id", node.PeerID(),
 		"name", cfg.Name,
-		"port", cfg.Port,
-		"discovery_port", cfg.DiscoveryPort,
-		"ui_addr", cfg.UIAddr,
-		"data_dir", cfg.Dirs.Root,
-		"static_peers", len(cfg.Peers),
+		"tcp_port", node.TCPPort(),
+		"udp_port", node.UDPPort(),
+		"ui_url", "http://"+node.UIAddr(),
 	)
+
+	<-sigCtx.Done()
+	logger.Info("shutdown signal received; stopping lanshare node")
+	if err := node.Stop(); err != nil {
+		logger.Error("error stopping lanshare node", "err", err)
+		os.Exit(1)
+	}
 }

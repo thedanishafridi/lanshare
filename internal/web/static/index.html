@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LANShare — P2P Multi-Process LAN File Sharing</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-dot" aria-hidden="true"></div>
+      <div>
+        <h1>LANShare</h1>
+        <p id="node-meta" class="muted">Connecting to local node...</p>
+      </div>
+    </div>
+    <div class="status-group">
+      <span id="sse-status" class="pill pill-warn">Connecting</span>
+      <button id="refresh-btn" type="button" class="btn btn-secondary">Refresh</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="panel" aria-labelledby="peers-heading">
+      <div class="panel-header">
+        <h2 id="peers-heading">Nearby Peers</h2>
+        <span class="muted">Drop a file onto any peer card to send</span>
+      </div>
+
+      <form id="manual-peer-form" class="inline-form">
+        <input id="manual-peer-addr" type="text" placeholder="ip:port (e.g. 192.168.1.50:9000)" required aria-label="Manual peer address">
+        <input id="manual-peer-name" type="text" placeholder="Optional label" aria-label="Optional peer label">
+        <button type="submit" class="btn btn-primary">Add Peer</button>
+      </form>
+
+      <div id="peers-grid" class="peers-grid">
+        <p class="empty">Scanning LAN via UDP broadcast...</p>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="browser-heading">
+      <div class="panel-header">
+        <h2 id="browser-heading">Shared File Browser</h2>
+        <span id="browser-peer-label" class="muted">Select a peer to browse shared/</span>
+      </div>
+      <div id="files-list" class="list-stack">
+        <p class="empty">Click "Browse" on a peer card to view its shared files.</p>
+      </div>
+    </section>
+
+    <section class="panel panel-wide" aria-labelledby="transfers-heading">
+      <div class="panel-header">
+        <h2 id="transfers-heading">Active Transfers</h2>
+        <span class="muted">Live progress, EMA speed, ETA, Worker PID &amp; SHA-256</span>
+      </div>
+      <div id="transfers-list" class="list-stack">
+        <p class="empty">No active transfers.</p>
+      </div>
+    </section>
+
+    <section class="panel panel-wide" aria-labelledby="history-heading">
+      <div class="panel-header">
+        <h2 id="history-heading">Transfer History</h2>
+        <span class="muted">Persisted in history/history.jsonl</span>
+      </div>
+      <div class="table-wrap">
+        <table class="history-table">
+          <thead>
+            <tr>
+              <th>File</th>
+              <th>Mode</th>
+              <th>Peer</th>
+              <th>Size</th>
+              <th>State</th>
+              <th>SHA-256</th>
+              <th>Worker PID</th>
+              <th>Finished</th>
+            </tr>
+          </thead>
+          <tbody id="history-body">
+            <tr><td colspan="8" class="empty">No transfer history yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- Native modal dialog per modern web dialog guidelines (no redundant role/aria-modal) -->
+  <dialog id="offer-modal" aria-labelledby="offer-modal-title">
+    <h1 id="offer-modal-title">Incoming File Offer</h1>
+    <div id="offer-details" class="offer-details"></div>
+    <p id="offer-countdown" class="countdown"></p>
+    <form method="dialog" class="modal-actions">
+      <button type="submit" value="reject" class="btn btn-danger" autofocus>Reject</button>
+      <button type="submit" value="accept" class="btn btn-primary">Accept Transfer</button>
+    </form>
+  </dialog>
+
+  <input id="hidden-file-input" type="file" hidden>
+  <script src="/app.js"></script>
+</body>
+</html>
