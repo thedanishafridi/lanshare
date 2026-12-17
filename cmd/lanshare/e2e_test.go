@@ -134,9 +134,13 @@ func pollUntil(t *testing.T, timeout, interval time.Duration, desc string, cond 
 	}
 }
 
+// testHTTPClient bounds every non-streaming request so a hung node fails the test
+// instead of blocking it until the package timeout. SSE requests use their own context.
+var testHTTPClient = &http.Client{Timeout: 60 * time.Second}
+
 func getState(t *testing.T, uiAddr string) protocol.StateResponse {
 	t.Helper()
-	resp, err := http.Get("http://" + uiAddr + "/api/state")
+	resp, err := testHTTPClient.Get("http://" + uiAddr + "/api/state")
 	if err != nil {
 		t.Fatalf("GET /api/state (%s): %v", uiAddr, err)
 	}
@@ -154,7 +158,7 @@ func getState(t *testing.T, uiAddr string) protocol.StateResponse {
 
 func getHistory(t *testing.T, uiAddr string) []model.HistoryRecord {
 	t.Helper()
-	resp, err := http.Get("http://" + uiAddr + "/api/history")
+	resp, err := testHTTPClient.Get("http://" + uiAddr + "/api/history")
 	if err != nil {
 		t.Fatalf("GET /api/history (%s): %v", uiAddr, err)
 	}
@@ -182,7 +186,7 @@ func postJSON(t *testing.T, url string, payload any) (*http.Response, []byte) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-LANShare-Client", "1")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testHTTPClient.Do(req)
 	if err != nil {
 		t.Fatalf("POST %s: %v", url, err)
 	}
@@ -212,7 +216,7 @@ func postMultipartPush(t *testing.T, uiAddr, peerID, peerAddr, fileName string, 
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Header.Set("X-LANShare-Client", "1")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testHTTPClient.Do(req)
 	if err != nil {
 		t.Fatalf("POST /api/transfers/push: %v", err)
 	}
@@ -297,7 +301,7 @@ func TestE2ETwoCompiledNodesPullPushAcceptRejectAndSSE(t *testing.T) {
 	}
 	peerB := stA.Peers[0]
 
-	filesResp, err := http.Get("http://" + nodeA.rt.UIAddr + "/api/peers/" + peerB.ID + "/files")
+	filesResp, err := testHTTPClient.Get("http://" + nodeA.rt.UIAddr + "/api/peers/" + peerB.ID + "/files")
 	if err != nil {
 		t.Fatalf("GET /api/peers/{id}/files: %v", err)
 	}

@@ -232,6 +232,9 @@ func TestNodeBrokerSSEFanOutAndLifecycleShutdown(t *testing.T) {
 	}
 }
 
+// testHTTPClient bounds every request so a hung node fails the test instead of blocking it.
+var testHTTPClient = &http.Client{Timeout: 30 * time.Second}
+
 func TestNodeWiredWebUILiveEndpoints(t *testing.T) {
 	nodeB := startTestNode(t, "Server-B", NodeOptions{})
 	nodeA := startTestNode(t, "Client-A", NodeOptions{})
@@ -250,7 +253,7 @@ func TestNodeWiredWebUILiveEndpoints(t *testing.T) {
 		strings.NewReader(fmt.Sprintf(`{"addr":"127.0.0.1:%d","name":"Server-B"}`, nodeB.TCPPort())))
 	addReq.Header.Set("Content-Type", "application/json")
 	addReq.Header.Set("X-LANShare-Client", "1")
-	addResp, err := http.DefaultClient.Do(addReq)
+	addResp, err := testHTTPClient.Do(addReq)
 	if err != nil {
 		t.Fatalf("POST /api/peers: %v", err)
 	}
@@ -262,7 +265,7 @@ func TestNodeWiredWebUILiveEndpoints(t *testing.T) {
 	}
 
 	// 2. Browse Node B's shared files via GET /api/peers/{id}/files.
-	filesResp, err := http.Get(baseURL + "/api/peers/" + addedPeer.ID + "/files")
+	filesResp, err := testHTTPClient.Get(baseURL + "/api/peers/" + addedPeer.ID + "/files")
 	if err != nil {
 		t.Fatalf("GET /api/peers/{id}/files: %v", err)
 	}
@@ -274,7 +277,7 @@ func TestNodeWiredWebUILiveEndpoints(t *testing.T) {
 	}
 
 	// 3. GET /api/state reflects the added peer and bound UIAddr.
-	stResp, err := http.Get(baseURL + "/api/state")
+	stResp, err := testHTTPClient.Get(baseURL + "/api/state")
 	if err != nil {
 		t.Fatalf("GET /api/state: %v", err)
 	}
