@@ -244,8 +244,12 @@ func TestPartStoreLockFilesStayOutOfDownloads(t *testing.T) {
 		t.Fatalf("Commit: %v", err)
 	}
 
-	if want := filepath.Join(root, LocksDirName); filepath.Dir(lockPath) != want {
-		t.Fatalf("lock file dir = %q, want %q", filepath.Dir(lockPath), want)
+	// Compare by identity, not string: CI temp dirs can be 8.3 short paths (RUNNER~1).
+	want := filepath.Join(root, LocksDirName)
+	gotInfo, gotErr := os.Stat(filepath.Dir(lockPath))
+	wantInfo, wantErr := os.Stat(want)
+	if gotErr != nil || wantErr != nil || !os.SameFile(gotInfo, wantInfo) {
+		t.Fatalf("lock file dir = %q, want %q (stat errors: %v, %v)", filepath.Dir(lockPath), want, gotErr, wantErr)
 	}
 	if _, err := os.Stat(lockPath); err != nil {
 		t.Fatalf("expected lock file at %q: %v", lockPath, err)
