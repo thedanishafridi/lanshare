@@ -172,7 +172,14 @@ Dependencies flow strictly downward (no circular imports):
     │   ├── control.go            # ExchangeHello (HELLO) and RequestFileList/ServeListResponse (LIST_REQ/LIST_RESP via security)
     │   ├── offer.go              # SendPushOffer & HandlePushOffer (PUSH_OFFER -> ACCEPT/REJECT, TTL & control-drop monitor)
     │   ├── retry.go              # RetryPolicy (exponential backoff + jitter), SeedSHA256Prefix, and .part/.meta.json resume validation
-    │   ├── supervisor.go         # Single-select parent supervisor loop, parent-owned retry/hash-restart-once, auto-accept resume, redirect wiring
+    │   ├── supervisor.go         # Supervisor type, config, constructor, Start/Stop, and the single-select parent loop
+    │   ├── supervisor_control.go # Inbound control conns (HELLO, LIST, PULL_REQ), outbound probe/list, control errors
+    │   ├── supervisor_offers.go  # Inbound PUSH_OFFER intake, auto-accept resume, Accept/RejectOffer, accepted-push memory
+    │   ├── supervisor_pull.go    # StartPull and the parent-owned pull retry loop, PULL_REQ/REDIRECT exchange
+    │   ├── supervisor_push.go    # StartPush and the parent-owned push retry loop, PUSH_OFFER negotiation, source stat
+    │   ├── supervisor_retry.go   # Retry backoff scheduling and handshaking transition
+    │   ├── supervisor_workers.go # activeWorker, worker spawn, IPC message handling/reaping, cancel, send-permit release
+    │   ├── supervisor_history.go # Terminal finalization (completed/failed/cancelled) and best-effort history append
     │   ├── retry_test.go         # Backoff/jitter and prefix SHA-256 unit tests
     │   └── transfer_test.go      # net.Pipe & 127.0.0.1 TCP tests (HELLO, LIST, Send/Receive, resume, hash mismatch, TTL/drop)
     ├── worker/
