@@ -523,7 +523,8 @@ func TestE2EFaultInjectionKillSenderWorkerRetryResumeAndVerifySHA256(t *testing.
 
 	// Verify parent reaps non-zero exit, retries with backoff, resumes from .part offset,
 	// and completes the SAME TransferID with matching final SHA-256!
-	pollUntil(t, 30*time.Second, 100*time.Millisecond, "retried+resumed transfer completes with verified SHA-256", func() bool {
+	// The kill-retry-backoff-resume cycle takes 24-28 s on a laptop; 90 s keeps a slow CI runner from flaking.
+	pollUntil(t, 90*time.Second, 100*time.Millisecond, "retried+resumed transfer completes with verified SHA-256", func() bool {
 		for _, rec := range getHistory(t, nodeA.rt.UIAddr) {
 			if rec.TransferID == tid && rec.State == model.StateCompleted {
 				if !rec.Verified || rec.SHA256 != wantSHA {

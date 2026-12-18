@@ -1,6 +1,6 @@
 # LANShare — Operating Systems Concept Mapping (Linux Proposal -> Windows / Go)
 
-This document maps **every single one of the 9 Main Concepts** and core proposal items from [proposal.md](proposal.md) to its concrete **Windows + Go 1.27** implementation in LANShare, its responsible team member (`Member 1`, `Member 2`, `Member 3`), and the exact verification/demo command to prove it works.
+This document maps **every single one of the 9 Main Concepts** and core proposal items from [proposal.md](proposal.md) to its concrete **Windows + Go 1.26+** implementation in LANShare, its responsible team member (`Member 1`, `Member 2`, `Member 3`), and the exact verification/demo command to prove it works.
 
 ---
 

@@ -1,6 +1,6 @@
 # LANShare — System Architecture (v5)
 
-This document defines the **v5 architecture** for **LANShare**, a peer-to-peer multi-process LAN file-sharing application written in Go 1.27 for Windows (`//go:build windows` for OS-specific files) with a zero-dependency local Web UI.
+This document defines the **v5 architecture** for **LANShare**, a peer-to-peer multi-process LAN file-sharing application written in Go 1.26+ for Windows (`//go:build windows` for OS-specific files) with a zero-dependency local Web UI.
 
 ---
 
@@ -89,7 +89,7 @@ Dependencies flow strictly downward (no circular imports):
 | `internal/lifecycle` | Graceful shutdown `Coordinator` using `signal.NotifyContext` (`SIGINT`, `SIGTERM`, Windows Ctrl+C) and `sync.WaitGroup` to stop HTTP/UDP/TCP listeners, cancel active contexts, stop/reap workers via Job Object, and log shutdown steps with `pid`/`ppid`. | Member 2 |
 | `internal/transfer` | Pure stream & protocol handlers (`SendFile`/`ReceiveFile` with `SetDeadline` + `io.TeeReader` SHA-256, `ExchangeHello`, `RequestFileList`/`ServeListResponse`, `SendPushOffer`/`HandlePushOffer`) plus the parent single-`select` `Supervisor` loop (`supervisor.go`) multiplexing control accepts, worker pipe events/reaper exits, offer-expiry ticker, and `ctx.Done()`, gating all `send`-direction workers with `SendSemaphore`, sending `REDIRECT{port, token}`, tracking `WorkerPID`, and persisting `history.jsonl`. | Member 1, Member 2 & Member 3 |
 | `internal/worker` | Child `--worker` runtime (`worker.go`): reads `run` JSON on `stdin` (cancels on `cancel` or `stdin` EOF), logs strictly to `os.Stderr`, emits NDJSON `listening`/`progress`/`completed`/`failed` on `stdout`; `listen` mode binds `:0`, enforces single-accept, control-peer IP verification, constant-time `TOKEN_AUTH{transfer_id, token}`, and connect timeout; `dial` mode dials redirected port and authenticates. | Member 2 & Member 3 |
-| `internal/web` | Go 1.27 `net/http` + `//go:embed` local Web UI & REST/SSE server bound to `127.0.0.1` by default, guarded by `internal/security` `Host`/`Origin`/POST `X-LANShare-Client: 1` middleware, streaming multipart uploads via `http.MaxBytesReader` into `outbox/` (with a 30 s idle read deadline per body read, so a stalled upload gets a 408 instead of holding the handler), and serving the offline vanilla HTML/CSS/JS UI. | Member 3 |
+| `internal/web` | Go 1.26+ `net/http` + `//go:embed` local Web UI & REST/SSE server bound to `127.0.0.1` by default, guarded by `internal/security` `Host`/`Origin`/POST `X-LANShare-Client: 1` middleware, streaming multipart uploads via `http.MaxBytesReader` into `outbox/` (with a 30 s idle read deadline per body read, so a stalled upload gets a 408 instead of holding the handler), and serving the offline vanilla HTML/CSS/JS UI. | Member 3 |
 | `internal/app` | Top-level `Node` orchestrator wiring all subsystems (`config`, `syncstate`, `storage`, `discovery`, `transfer.Supervisor`, `progress.Broker`, `lifecycle.Coordinator`, `web.Server`) via `Node.Start(ctx)` and `Node.Stop()`. | Shared |
 
 ### 3.1 Repository Directory Tree
@@ -179,7 +179,7 @@ Dependencies flow strictly downward (no circular imports):
     │   ├── worker.go             # Run(ctx, in, out) for --worker (single attempt; listen/dial, single-accept, peer-IP check, ConstantTimeCompare TOKEN_AUTH, timeout, stdin cancel/EOF)
     │   └── worker_test.go        # End-to-end worker, token auth, wrong-IP rejection, connect timeout, and stdin cancel/EOF tests
     ├── web/
-    │   ├── server.go             # Go 1.27 net/http + //go:embed UI server, streaming multipart push (MaxBytesReader), security middleware & SSE /api/events
+    │   ├── server.go             # Go 1.26+ net/http + //go:embed UI server, streaming multipart push (MaxBytesReader), security middleware & SSE /api/events
     │   ├── server_test.go        # httptest API, security, multipart limit, and live SSE snapshot/event tests
     │   └── static/
     │       ├── index.html        # Offline vanilla HTML dashboard + native <dialog> incoming offer modal

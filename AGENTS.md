@@ -1,6 +1,6 @@
 # Agent notes for LANShare
 
-Windows-only Go 1.27 course project: a LAN file-sharing node whose transfers run in child `--worker` processes. Read `README.md`, then `docs/development.md` for conventions.
+Windows-only Go 1.26+ course project: a LAN file-sharing node whose transfers run in child `--worker` processes. Read `README.md`, then `docs/development.md` for conventions.
 
 ## Commands
 
