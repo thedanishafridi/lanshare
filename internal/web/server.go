@@ -335,7 +335,9 @@ func (s *Server) handlePushTransfer(w http.ResponseWriter, r *http.Request) {
 	// its lock) forever. Re-arm a read deadline before every body read.
 	rc := http.NewResponseController(w)
 	r.Body = &idleDeadlineBody{ReadCloser: r.Body, rc: rc, idle: s.cfg.UploadIdleTimeout}
-	defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
+	// The deadline is deliberately not cleared on return: the server resets the connection
+	// deadline itself before it reads the next request, and clearing it earlier stops Go 1.26
+	// from delivering the 408 to the stalled client.
 
 	mr, err := r.MultipartReader()
 	if err != nil {
