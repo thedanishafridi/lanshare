@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/windows"
+
 	"lanshare/internal/model"
 	"lanshare/internal/security"
 )
@@ -614,4 +616,59 @@ func TestHelperProcess(t *testing.T) {
 		os.Exit(3)
 	}
 	os.Exit(0)
+}
+
+// TestHistorySkipsOverlongLineButKeepsLaterRecords: a bufio.Scanner would fail the whole
+// read at the first line over its cap and hide every record after it.
+func TestHistorySkipsOverlongLineButKeepsLaterRecords(t *testing.T) {
+	ctx := context.Background()
+	hs := NewHistoryStore(filepath.Join(t.TempDir(), "history"))
+	first := model.HistoryRecord{TransferID: model.MustNewUUID(), State: model.StateCompleted, FileName: "a.bin"}
+	if err := hs.Append(ctx, first); err != nil {
+		t.Fatalf("Append(first) error: %v", err)
+	}
+	f, err := os.OpenFile(hs.FilePath(), os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatalf("open history: %v", err)
+	}
+	huge := "{\"error\":\"" + strings.Repeat("x", maxHistoryLineBytes+4096) + "\"}\n"
+	if _, err := f.WriteString(huge); err != nil {
+		t.Fatalf("write long line: %v", err)
+	}
+	_ = f.Close()
+	second := model.HistoryRecord{TransferID: model.MustNewUUID(), State: model.StateFailed, FileName: "b.bin"}
+	if err := hs.Append(ctx, second); err != nil {
+		t.Fatalf("Append(second) error: %v", err)
+	}
+
+	got, err := hs.List(ctx)
+	if err != nil {
+		t.Fatalf("List() must not fail on an overlong line: %v", err)
+	}
+	if len(got) != 2 || got[0].TransferID != first.TransferID || got[1].TransferID != second.TransferID {
+		t.Fatalf("List() = %+v, want the two valid records around the long line", got)
+	}
+}
+
+func TestRetrySharingViolationGivesUpOnAccessDeniedQuickly(t *testing.T) {
+	calls := 0
+	err := RetrySharingViolation(context.Background(), func() error {
+		calls++
+		return windows.ERROR_ACCESS_DENIED
+	})
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatalf("err = %v, want ACCESS_DENIED", err)
+	}
+	if calls != maxAccessDeniedAttempts {
+		t.Fatalf("ACCESS_DENIED attempts = %d, want %d", calls, maxAccessDeniedAttempts)
+	}
+
+	calls = 0
+	_ = RetrySharingViolation(context.Background(), func() error {
+		calls++
+		return windows.ERROR_SHARING_VIOLATION
+	})
+	if calls != defaultSharingRetries {
+		t.Fatalf("SHARING_VIOLATION attempts = %d, want the full %d", calls, defaultSharingRetries)
+	}
 }

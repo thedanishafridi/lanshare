@@ -6,12 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"lanshare/internal/model"
 )
+
+// maxHistoryLineBytes is the longest history line that is parsed; longer lines are skipped.
+const maxHistoryLineBytes = 1 << 20
 
 // HistoryStore provides multi-process-safe append and read access to history/history.jsonl,
 // guarded by a dedicated history/history.lock file via LockFileEx.
@@ -99,25 +103,41 @@ func (h *HistoryStore) List(ctx context.Context) ([]model.HistoryRecord, error) 
 	defer f.Close()
 
 	records := []model.HistoryRecord{}
-	sc := bufio.NewScanner(f)
-	// Allow lines up to 1 MiB.
-	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
-
-	for sc.Scan() {
-		raw := strings.TrimSpace(sc.Text())
-		if raw == "" {
+	br := bufio.NewReaderSize(f, 64*1024)
+	var line []byte
+	overflow := false
+	for {
+		chunk, readErr := br.ReadSlice('\n')
+		if !overflow {
+			if len(line)+len(chunk) > maxHistoryLineBytes {
+				// Skip the rest of this line instead of failing the whole read: a bufio.Scanner
+				// would stop at the first long line and hide every record after it.
+				overflow = true
+				line = line[:0]
+			} else {
+				line = append(line, chunk...)
+			}
+		}
+		if errors.Is(readErr, bufio.ErrBufferFull) {
 			continue
 		}
-		var rec model.HistoryRecord
-		if err := json.Unmarshal([]byte(raw), &rec); err != nil {
-			// A crash mid-append can leave a torn last line. Skip unreadable lines so one
-			// bad record does not hide the rest of the history.
-			continue
+		if !overflow {
+			if raw := strings.TrimSpace(string(line)); raw != "" {
+				var rec model.HistoryRecord
+				// A crash mid-append can leave a torn last line. Skip unreadable lines so one
+				// bad record does not hide the rest of the history.
+				if json.Unmarshal([]byte(raw), &rec) == nil {
+					records = append(records, rec)
+				}
+			}
 		}
-		records = append(records, rec)
+		line = line[:0]
+		overflow = false
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				return records, nil
+			}
+			return nil, fmt.Errorf("read history.jsonl: %w", readErr)
+		}
 	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("scan history.jsonl: %w", err)
-	}
-	return records, nil
 }

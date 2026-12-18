@@ -21,6 +21,10 @@ const (
 	defaultLockPollInterval = 15 * time.Millisecond
 	defaultSharingRetries   = 12
 	defaultSharingDelay     = 20 * time.Millisecond
+	// maxAccessDeniedAttempts bounds retries of ERROR_ACCESS_DENIED. Windows reports it
+	// briefly while an antivirus scanner or a pending delete holds a file, but it is also
+	// the answer for a real permission problem, which retrying 12 times only delays.
+	maxAccessDeniedAttempts = 3
 )
 
 var (
@@ -149,6 +153,9 @@ func RetrySharingViolation(ctx context.Context, fn func() error) error {
 		if !isWindowsSharingError(lastErr) {
 			return lastErr
 		}
+		if isAccessDeniedOnly(lastErr) && attempt+1 >= maxAccessDeniedAttempts {
+			return lastErr
+		}
 		delay := defaultSharingDelay * time.Duration(attempt+1)
 		if delay > 150*time.Millisecond {
 			delay = 150 * time.Millisecond
@@ -166,6 +173,13 @@ func isLockContentionError(err error) bool {
 	return errors.Is(err, windows.ERROR_LOCK_VIOLATION) ||
 		errors.Is(err, windows.ERROR_SHARING_VIOLATION) ||
 		errors.Is(err, windows.ERROR_IO_PENDING)
+}
+
+// isAccessDeniedOnly reports an ACCESS_DENIED that is not also a sharing or lock violation.
+func isAccessDeniedOnly(err error) bool {
+	return errors.Is(err, windows.ERROR_ACCESS_DENIED) &&
+		!errors.Is(err, windows.ERROR_SHARING_VIOLATION) &&
+		!errors.Is(err, windows.ERROR_LOCK_VIOLATION)
 }
 
 func isWindowsSharingError(err error) bool {
