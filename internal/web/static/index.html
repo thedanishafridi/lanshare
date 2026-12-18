@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="color-scheme" content="dark light">
-  <title>LANShare — P2P Multi-Process LAN File Sharing</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231f6feb'/%3E%3Cg fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M20.2 11.8a6 6 0 0 1 0 8.4M11.8 20.2a6 6 0 0 1 0-8.4M23 9a10 10 0 0 1 0 14M9 23A10 10 0 0 1 9 9'/%3E%3C/g%3E%3Ccircle cx='16' cy='16' r='2.2' fill='%23fff'/%3E%3C/svg%3E">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>LANShare</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9.3' fill='%231c1c1e'/%3E%3Cpath d='M22 8.5h-7.2a4.25 4.25 0 0 0 0 8.5h2.4a4.25 4.25 0 0 1 0 8.5H10' fill='none' stroke='%23fff' stroke-width='3.4' stroke-linecap='round'/%3E%3Ccircle cx='23' cy='8.5' r='3.6' fill='%23fff'/%3E%3Ccircle cx='9' cy='25.5' r='3.6' fill='%23fff'/%3E%3C/svg%3E">
   <link rel="preload" href="/fonts/InterVariable-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -13,156 +13,226 @@
   <!--
     Icons: Lucide (lucide.dev), ISC License, Copyright (c) Lucide Contributors 2022,
     portions Copyright (c) 2013-2022 Cole Bemis (Feather, MIT). Only the glyphs used here are vendored.
+    Device, folder, file and badge illustrations are drawn in app.js.
   -->
-  <svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+  <svg class="defs" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
     <defs>
-      <symbol id="i-laptop" viewBox="0 0 24 24"><path d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2zm2.054 10.987H3.946"/></symbol>
-      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
-      <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14l1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol>
-      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 15V3m9 12v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10l5 5l5-5"/></symbol>
-      <symbol id="i-send" viewBox="0 0 24 24"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11zm7.318-19.539l-10.94 10.939"/></symbol>
-      <symbol id="i-user-plus" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6m3-3h-6"/></symbol>
-      <symbol id="i-arrows" viewBox="0 0 24 24"><path d="M8 3L4 7l4 4M4 7h16m-4 14l4-4l-4-4m4 4H4"/></symbol>
-      <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9a9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5m4-1v5l4 2"/></symbol>
-      <symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12l2 2l4-4"/></symbol>
-      <symbol id="i-shield-x" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1zm-5.5-3.5l-5 5m0-5l5 5"/></symbol>
-      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></symbol>
       <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 15V3m9 12v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10l5 5l5-5"/></symbol>
       <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9a9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5m5 4a9 9 0 0 1-9 9a9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
-      <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4a1 1 0 0 1 1 1z"/></symbol>
-      <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M12 20h.01M2 8.82a15 15 0 0 1 20 0M5 12.859a10 10 0 0 1 14 0m-10.5 3.57a5 5 0 0 1 7 0"/></symbol>
-      <symbol id="i-file-up" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5m-8 4v6m3-3l-3-3l-3 3"/></symbol>
-      <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/></symbol>
-      <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11"/></symbol>
-      <symbol id="i-timer" viewBox="0 0 24 24"><path d="M10 2h4m-2 12l3-3"/><circle cx="12" cy="14" r="8"/></symbol>
-      <symbol id="i-cpu" viewBox="0 0 24 24"><path d="M12 20v2m0-20v2m5 16v2m0-20v2M2 12h2m-2 5h2M2 7h2m16 5h2m-2 5h2M20 7h2M7 20v2M7 2v2"/><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="8" height="8" x="8" y="8" rx="1"/></symbol>
-      <symbol id="i-radio" viewBox="0 0 24 24"><path d="M16.247 7.761a6 6 0 0 1 0 8.478m2.828-11.306a10 10 0 0 1 0 14.134m-14.15 0a10 10 0 0 1 0-14.134m2.828 11.306a6 6 0 0 1 0-8.478"/><circle cx="12" cy="12" r="2"/></symbol>
-      <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 17V3m-6 8l6 6l6-6m1 10H5"/></symbol>
-      <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="m18 9l-6-6l-6 6m6-6v14m-7 4h14"/></symbol>
-      <symbol id="i-network" viewBox="0 0 24 24"><rect width="6" height="6" x="16" y="16" rx="1"/><rect width="6" height="6" x="2" y="16" rx="1"/><rect width="6" height="6" x="9" y="2" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3m-7-4V8"/></symbol>
       <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></symbol>
+      <symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12l2 2l4-4"/></symbol>
+      <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M12 20h.01M2 8.82a15 15 0 0 1 20 0M5 12.86a10 10 0 0 1 14 0m-10.5 3.57a5 5 0 0 1 7 0"/></symbol>
+      <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9l14.2 14.2"/></symbol>
+      <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14m7-7l-7 7l-7-7"/></symbol>
+      <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="m5 12l7-7l7 7M12 19V5"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9l6 6l6-6"/></symbol>
+      <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18l-6-6l6-6"/></symbol>
+
+      <linearGradient id="g-folder-back" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#7fa8e0"/><stop offset="1" stop-color="#4f7fc8"/>
+      </linearGradient>
+      <linearGradient id="g-folder-front" x1="0" y1="0" x2=".35" y2="1">
+        <stop offset="0" stop-color="#b9d3f4"/><stop offset=".55" stop-color="#86ade6"/><stop offset="1" stop-color="#5f8fd6"/>
+      </linearGradient>
+      <linearGradient id="g-folder-sheen" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#fff" stop-opacity=".75"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+      </linearGradient>
+      <linearGradient id="g-card-teal" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#a6ecd9"/><stop offset="1" stop-color="#5fc3ae"/>
+      </linearGradient>
+      <linearGradient id="g-card-blue" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#b3c6f7"/><stop offset="1" stop-color="#7c98e6"/>
+      </linearGradient>
+      <linearGradient id="g-card-violet" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#e3c9f6"/><stop offset="1" stop-color="#b48fe0"/>
+      </linearGradient>
+      <linearGradient id="g-page" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eeeef1"/>
+      </linearGradient>
+      <filter id="f-soft" x="-30%" y="-30%" width="160%" height="170%">
+        <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#1d1d3a" flood-opacity=".16"/>
+      </filter>
     </defs>
   </svg>
 
-  <header class="topbar">
-    <div class="brand">
-      <svg class="icon brand-mark" aria-hidden="true"><use href="#i-radio"/></svg>
-      <h1>LANShare</h1>
-      <p id="node-meta" class="node-meta">Connecting to local node...</p>
-    </div>
-    <div class="status-group">
-      <span id="sse-status" class="pill pill-warn">Connecting</span>
-      <button id="refresh-btn" type="button" class="btn btn-secondary">
-        <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
-        <span>Refresh</span>
+  <div id="app" class="app" data-conn="connecting">
+    <header class="top">
+      <span class="mark">
+        <!-- LANShare mark: two devices joined by one S-shaped route; a packet runs along it on hover. -->
+        <svg class="mark-glyph" viewBox="0 0 32 32" aria-hidden="true">
+          <rect class="mg-tile" width="32" height="32" rx="9.3"/>
+          <path class="mg-route" d="M22 8.5h-7.2a4.25 4.25 0 0 0 0 8.5h2.4a4.25 4.25 0 0 1 0 8.5H10"/>
+          <circle class="mg-node" cx="23" cy="8.5" r="3.4"/>
+          <circle class="mg-node" cx="9" cy="25.5" r="3.4"/>
+          <circle class="mg-packet" r="1.5"/>
+        </svg>
+        <span class="mark-word">LANShare</span>
+      </span>
+      <button id="history-btn" class="round-btn" type="button" aria-label="History" aria-haspopup="dialog" aria-controls="history-sheet">
+        <svg class="icon"><use href="#i-clock"/></svg>
+        <span id="history-dot" class="round-btn-dot" hidden></span>
       </button>
-    </div>
-  </header>
+    </header>
 
-  <main class="layout">
-    <section class="panel panel-peers" aria-labelledby="peers-heading">
-      <div class="panel-header">
-        <h2 id="peers-heading">Nearby Peers</h2>
-        <span class="muted">Drop a file onto any peer card to send</span>
-      </div>
-
-      <form id="manual-peer-form" class="inline-form">
-        <input id="manual-peer-addr" type="text" placeholder="ip:port (e.g. 192.168.1.50:9000)" required aria-label="Manual peer address" autocomplete="off" spellcheck="false">
-        <input id="manual-peer-name" type="text" placeholder="Optional label" aria-label="Optional peer label" autocomplete="off">
-        <button type="submit" class="btn btn-secondary">
-          <svg class="icon" aria-hidden="true"><use href="#i-user-plus"/></svg>
-          <span>Add Peer</span>
+    <main id="stage" class="stage" aria-label="Devices on this network">
+      <svg id="orbits" class="orbits" aria-hidden="true"></svg>
+      <svg id="links" class="links" aria-hidden="true"></svg>
+      <div id="me-wrap" class="me-wrap">
+        <div class="pulse" aria-hidden="true"><i></i><i></i><i></i></div>
+        <button id="me" class="me" type="button" aria-haspopup="dialog" aria-controls="node-pop" aria-expanded="false">
+          <span id="me-tile" class="tile tile-me"></span>
+          <span id="me-name" class="dev-name">This device</span>
+          <span id="me-meta" class="dev-meta"><i class="live-dot"></i><span id="me-meta-text">Connecting</span></span>
         </button>
-      </form>
+      </div>
+      <ul id="peers" class="peers" aria-label="Nearby devices"></ul>
+      <p id="searching" class="searching" hidden></p>
+      <p id="drag-hint" class="drag-hint" aria-hidden="true">Drop on a device to send</p>
+    </main>
 
-      <div id="peers-grid" class="peers-grid">
-        <div class="empty-state">
-          <svg class="icon empty-icon" aria-hidden="true"><use href="#i-radio"/></svg>
-          <p class="empty">Scanning LAN via UDP broadcast...</p>
-        </div>
-      </div>
-    </section>
-
-    <section class="panel panel-browser" aria-labelledby="browser-heading">
-      <div class="panel-header">
-        <h2 id="browser-heading">Shared File Browser</h2>
-        <span id="browser-peer-label" class="muted">Select a peer to browse shared/</span>
-      </div>
-      <div id="files-list" class="list-stack">
-        <div class="empty-state">
-          <svg class="icon empty-icon" aria-hidden="true"><use href="#i-folder"/></svg>
-          <p class="empty">Click "Browse" on a peer card to view its shared files.</p>
-        </div>
-      </div>
-    </section>
-
-    <section class="panel panel-wide" aria-labelledby="transfers-heading">
-      <div class="panel-header">
-        <h2 id="transfers-heading">Active Transfers</h2>
-        <span class="muted">Live progress, EMA speed, ETA, Worker PID &amp; SHA-256</span>
-      </div>
-      <div id="transfers-list" class="list-stack">
-        <div class="empty-state">
-          <svg class="icon empty-icon" aria-hidden="true"><use href="#i-arrows"/></svg>
-          <p class="empty">No active transfers.</p>
-        </div>
-      </div>
-    </section>
-
-    <section class="panel panel-wide" aria-labelledby="history-heading">
-      <div class="panel-header">
-        <h2 id="history-heading">Transfer History</h2>
-        <span class="muted">Persisted in history/history.jsonl</span>
-      </div>
-      <div class="table-wrap">
-        <table class="history-table">
-          <thead>
-            <tr>
-              <th>File</th>
-              <th>Mode</th>
-              <th>Peer</th>
-              <th class="num">Size</th>
-              <th>State</th>
-              <th>SHA-256</th>
-              <th class="num">Worker PID</th>
-              <th class="num">Finished</th>
-            </tr>
-          </thead>
-          <tbody id="history-body">
-            <tr><td colspan="8" class="empty"><svg class="icon empty-icon" aria-hidden="true"><use href="#i-history"/></svg>No transfer history yet.</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-  </main>
-
-  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-
-  <!-- Native modal dialog per modern web dialog guidelines (no redundant role/aria-modal) -->
-  <dialog id="offer-modal" aria-labelledby="offer-modal-title">
-    <div class="offer-head">
-      <svg class="icon offer-icon" aria-hidden="true"><use href="#i-inbox"/></svg>
-      <h1 id="offer-modal-title">Incoming File Offer</h1>
-    </div>
-    <div id="offer-details" class="offer-details"></div>
-    <div class="countdown-wrap">
-      <p id="offer-countdown" class="countdown"></p>
-      <div class="ttl-track" aria-hidden="true"><div id="offer-ttl-fill" class="ttl-fill"></div></div>
-    </div>
-    <form method="dialog" class="modal-actions">
-      <button type="submit" value="reject" class="btn btn-danger" autofocus>
-        <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
-        <span>Reject</span>
+    <div class="dock">
+      <button id="pill" class="pill" type="button" aria-controls="transfer-sheet" hidden>
+        <svg class="pill-ring" viewBox="0 0 24 24" aria-hidden="true"><circle class="pr-track" cx="12" cy="12" r="9"/><circle id="pill-ring" class="pr-fill" cx="12" cy="12" r="9" pathLength="100"/></svg>
+        <span id="pill-text" class="pill-text"></span>
       </button>
-      <button type="submit" value="accept" class="btn btn-primary">
-        <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
-        <span>Accept Transfer</span>
+      <button id="add-link" class="add-link" type="button" aria-haspopup="dialog" aria-controls="add-pop" aria-expanded="false">
+        <svg class="icon"><use href="#i-plus"/></svg><span>Add by address</span>
       </button>
-    </form>
-  </dialog>
+    </div>
+  </div>
 
-  <input id="hidden-file-input" type="file" hidden>
-  <script src="/app.js"></script>
+  <div id="banner" class="banner" role="status" aria-live="polite">
+    <span class="spinner" aria-hidden="true"></span><span>Reconnecting to the node</span>
+  </div>
+
+  <div id="scrim" class="scrim" aria-hidden="true"></div>
+
+  <!-- Node popover: the internals, one click away from your device. -->
+  <section id="node-pop" class="pop node-pop" role="dialog" aria-labelledby="node-title">
+    <div class="pop-head">
+      <h2 id="node-title" class="pop-title">This device</h2>
+      <span id="node-live" class="live"><i class="live-dot"></i><span id="node-live-text">Live</span></span>
+    </div>
+    <dl id="node-kv" class="kv-body is-flat"></dl>
+    <button id="refresh-btn" class="btn btn-secondary btn-block" type="button">
+      <svg class="icon"><use href="#i-refresh"/></svg><span>Refresh</span>
+    </button>
+  </section>
+
+  <!-- Add by address: the address first, the name only once an address is there. -->
+  <form id="add-pop" class="pop add-pop" role="dialog" aria-labelledby="add-title" novalidate>
+    <h2 id="add-title" class="pop-title">Add by address</h2>
+    <label class="field">
+      <span class="field-label">Address</span>
+      <input id="add-addr" name="addr" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="192.168.1.50:9000">
+    </label>
+    <div id="add-name-wrap" class="reveal">
+      <div class="reveal-inner">
+        <label class="field">
+          <span class="field-label">Name</span>
+          <input id="add-name" name="name" type="text" autocomplete="off" spellcheck="false" placeholder="Optional" tabindex="-1">
+        </label>
+      </div>
+    </div>
+    <p id="add-error" class="form-error" role="alert" hidden><svg class="icon"><use href="#i-alert"/></svg><span></span></p>
+    <button id="add-submit" class="btn btn-primary btn-block" type="submit"><span>Add device</span></button>
+  </form>
+
+  <!-- Peer drawer: send to a device, or take what it shares. -->
+  <aside id="peer-sheet" class="drawer" role="dialog" aria-modal="true" aria-labelledby="peer-title">
+    <header class="drawer-head">
+      <span id="peer-head-dev" class="head-dev" aria-hidden="true"></span>
+      <div class="drawer-head-text">
+        <h2 id="peer-title" class="drawer-title"></h2>
+        <p id="peer-meta" class="meta"></p>
+      </div>
+      <button class="close-btn" type="button" data-close aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button>
+    </header>
+    <div class="drawer-scroll">
+      <button id="dropzone" class="dropzone" type="button">
+        <span id="dz-art" class="dz-art" aria-hidden="true"></span>
+        <span class="dz-title">Drag and drop a file here</span>
+        <span class="dz-sub">or <span class="dz-link">choose a file</span></span>
+      </button>
+      <div class="dz-meta"><span>One file at a time</span><span id="dz-ttl">They get 60 s to accept</span></div>
+      <h3 id="files-title" class="section-title">Shared files</h3>
+      <ul id="peer-files" class="files" aria-labelledby="files-title"></ul>
+    </div>
+  </aside>
+
+  <!-- History drawer. -->
+  <aside id="history-sheet" class="drawer" role="dialog" aria-modal="true" aria-labelledby="history-title" data-view="list">
+    <header class="drawer-head">
+      <button id="history-back" class="back-btn" type="button" aria-label="Back to history" tabindex="-1"><svg class="icon"><use href="#i-chevron-left"/></svg></button>
+      <div class="drawer-head-text">
+        <h2 id="history-title" class="drawer-title"><span class="ht-list">History</span><span id="history-file" class="ht-file"></span></h2>
+      </div>
+      <button class="close-btn" type="button" data-close aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button>
+    </header>
+    <!-- List and detail share one stage; the detail slides in from the right like a pushed view. -->
+    <div class="drawer-stage">
+      <div id="history-scroll" class="drawer-scroll pane pane-list"></div>
+      <div id="history-detail" class="drawer-scroll pane pane-detail" inert></div>
+    </div>
+  </aside>
+
+  <!-- Transfer sheet: one transfer at a time, from first byte to verified. -->
+  <section id="transfer-sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="tx-title">
+    <div class="grabber" aria-hidden="true"></div>
+    <div id="tx-tabs" class="tx-tabs" role="tablist" aria-label="Transfers" hidden></div>
+    <h2 id="tx-title" class="sheet-title"></h2>
+    <div id="tx-duo" class="duo" aria-hidden="true">
+      <figure class="duo-dev">
+        <span id="tx-dev-a" class="duo-art"></span>
+        <figcaption><span id="tx-cap-a" class="cap"></span><span id="tx-name-a" class="cap-name"></span></figcaption>
+      </figure>
+      <div class="duo-link">
+        <span class="duo-dots"><i></i><i></i><i></i></span>
+        <span id="tx-mid" class="duo-mid"></span>
+        <span class="duo-dots"><i></i><i></i><i></i></span>
+      </div>
+      <figure class="duo-dev">
+        <span id="tx-dev-b" class="duo-art"></span>
+        <figcaption><span id="tx-cap-b" class="cap"></span><span id="tx-name-b" class="cap-name"></span></figcaption>
+      </figure>
+    </div>
+    <div id="tx-file" class="tx-file"></div>
+    <div class="tx-progress">
+      <div id="tx-bar" class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-labelledby="tx-title"><span id="tx-fill" class="bar-fill"></span></div>
+      <p id="tx-line" class="tx-line"></p>
+    </div>
+    <div class="kv">
+      <div class="kv-head"><svg class="icon"><use href="#i-info"/></svg><span>Transfer details</span></div>
+      <dl id="tx-kv" class="kv-body"></dl>
+    </div>
+    <div id="tx-actions" class="actions"></div>
+    <p class="trust"><svg class="icon"><use href="#i-shield"/></svg><span>Checked with SHA-256 when it lands</span></p>
+  </section>
+
+  <!-- Incoming offer. -->
+  <section id="offer" class="modal" role="alertdialog" aria-modal="true" aria-labelledby="offer-title" aria-describedby="offer-file">
+    <div class="ttl" aria-hidden="true">
+      <svg viewBox="0 0 88 88"><circle class="ttl-track" cx="44" cy="44" r="41"/><circle id="ttl-fill" class="ttl-fill" cx="44" cy="44" r="41" pathLength="100"/></svg>
+      <span id="offer-art" class="ttl-art"></span>
+      <span id="offer-secs" class="ttl-secs"></span>
+    </div>
+    <h2 id="offer-title" class="modal-title"></h2>
+    <p id="offer-sub" class="meta modal-sub"></p>
+    <div id="offer-file" class="file-card"></div>
+    <div id="offer-actions" class="actions"></div>
+    <p class="trust"><svg class="icon"><use href="#i-shield"/></svg><span>Checked with SHA-256 when it lands</span></p>
+  </section>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"><span id="toast-text"></span><button id="toast-action" class="toast-action" type="button" hidden></button></div>
+
+  <input id="file-input" type="file" hidden>
+  <script src="/app.js" defer></script>
 </body>
 </html>
