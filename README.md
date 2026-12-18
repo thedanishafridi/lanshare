@@ -19,7 +19,7 @@ The course proposal targeted C++ on Linux. This build keeps every proposal objec
 
 ## Run it
 
-You need Windows and Go 1.27.5. An older `go` (1.21 or later) downloads 1.27.5 automatically because `go.mod` pins it.
+You need Windows and Go 1.26.0 or later. `go.mod` sets `go 1.26.0`, so an older `go` (1.21 or later) downloads 1.26.0 automatically. The tests also pass on 1.27.5.
 
 ```powershell
 go build -o lanshare.exe ./cmd/lanshare

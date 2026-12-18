@@ -3,7 +3,7 @@
 ## Setup
 
 - Windows 10 or 11. Every OS-specific file is `//go:build windows`; the code does not build on Linux or macOS yet.
-- Go 1.27.5, pinned in `go.mod`. An older `go` downloads it on first use. The toolchain is about 250 MB; set `GOMODCACHE` to another drive if C: is short on space.
+- Go 1.26.0 or later, set in `go.mod` (also tested on 1.27.5). An older `go` downloads 1.26.0 on first use. `govulncheck` built with 1.26 cannot load the 1.27 standard library, so run it with `GOTOOLCHAIN=go1.26.12`; it reports no vulnerabilities there (go1.26.0 reports standard-library issues fixed in later 1.26 patches). The toolchain is about 250 MB; set `GOMODCACHE` to another drive if C: is short on space.
 - For `go test -race`: `CGO_ENABLED=1` and a `gcc` on `PATH` (MSYS2 or MinGW-w64). Plain `go test ./...` needs no C compiler.
 
 The only dependency outside the standard library is `golang.org/x/sys/windows` (for `LockFileEx`, Job Objects and socket options).

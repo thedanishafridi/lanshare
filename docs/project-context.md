@@ -38,7 +38,7 @@ This document pairs the verbatim course proposal objectives and operating-system
 While the academic proposal was written targeting C++/Linux/CLI, the implementation preserves **every single OS concept** faithfully on **Windows using Go 1.27** and upgrades the user experience with a zero-dependency local browser UI. See [os-mapping.md](os-mapping.md) for the exact 1-to-1 concept mapping.
 
 ### 3.1 Platform & Language Constraints
-- **Toolchain**: Go 1.27.5 (pinned in `go.mod`; an older `go` downloads it automatically) on Windows (`GOOS=windows`, `CGO_ENABLED=1` with MinGW/MSYS2 `gcc` for `go test -race`).
+- **Toolchain**: Go 1.26.0 or later (`go.mod` sets `go 1.26.0`; an older `go` downloads it automatically; also tested on 1.27.5) on Windows (`GOOS=windows`, `CGO_ENABLED=1` with MinGW/MSYS2 `gcc` for `go test -race`).
 - **Build tags**: Use `//go:build windows` on all Windows-specific files (`LockFileEx`, Job Objects, console/signal helpers).
 - **Dependencies**:
   - Standard library first (`net`, `os`, `os/exec`, `os/signal`, `crypto/sha256`, `crypto/rand`, `net/http`, `encoding/json`, `io`, etc.).
