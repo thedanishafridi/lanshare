@@ -36,6 +36,7 @@ type fakeBackend struct {
 
 	lastPullReq  string
 	lastPushFile string
+	pushErr      error
 	cancelledID  string
 }
 
@@ -159,6 +160,9 @@ func (f *fakeBackend) StartPush(ctx context.Context, peerID, peerAddr, stagedRel
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lastPushFile = stagedRelPath
+	if f.pushErr != nil {
+		return model.TransferJob{}, f.pushErr
+	}
 	job := model.TransferJob{
 		TransferID: "push-1",
 		Direction:  model.DirectionSend,
@@ -545,5 +549,41 @@ func TestStalledPushUploadTimesOutInsteadOfHoldingTheHandler(t *testing.T) {
 	if resp.StatusCode != http.StatusRequestTimeout {
 		body, _ := io.ReadAll(resp.Body)
 		t.Fatalf("status = %d, want 408 (%s)", resp.StatusCode, body)
+	}
+}
+
+func TestPushCleansUpOutboxOnStartPushError(t *testing.T) {
+	be := newFakeBackend(t)
+	defer be.broker.Close()
+	be.pushErr = errors.New("USER_REJECTED")
+
+	srv, err := NewServer(Config{Addr: "127.0.0.1:8080", AllowedPort: 8080}, be)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField(protocol.MultipartFieldPeerID, "peer-1")
+	fw, _ := mw.CreateFormFile(protocol.MultipartFieldFile, "slides.pptx")
+	_, _ = fw.Write([]byte("slide-deck-bytes"))
+	_ = mw.Close()
+
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/transfers/push", &buf)
+	req.Host = "127.0.0.1:8080"
+	req.Header.Set("Origin", "http://127.0.0.1:8080")
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set(security.ClientHeaderName, security.ClientHeaderValue)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 (%s)", rec.Code, rec.Body.String())
+	}
+	entries, err := os.ReadDir(be.outboxDir)
+	if err != nil {
+		t.Fatalf("ReadDir outbox: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected outbox to be cleaned up on StartPush error, found %d files", len(entries))
 	}
 }

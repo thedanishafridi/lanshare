@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"lanshare/internal/model"
 	"lanshare/internal/progress"
 	"lanshare/internal/protocol"
+	"lanshare/internal/security"
+	"lanshare/internal/storage"
 )
 
 type nodeWebBackend struct {
@@ -97,8 +100,25 @@ func (b *nodeWebBackend) StartPush(ctx context.Context, peerID, peerAddr, staged
 	if err != nil {
 		return model.TransferJob{}, err
 	}
-	job, _, err := b.node.StartPush(ctx, addr, id, name, stagedRelPath)
-	return job, err
+	job, doneCh, err := b.node.StartPush(ctx, addr, id, name, stagedRelPath)
+	if err != nil {
+		return model.TransferJob{}, err
+	}
+	if stagedPath, resolveErr := security.ResolveSafeFilePath(b.OutboxDir(), stagedRelPath); resolveErr == nil && doneCh != nil {
+		go func() {
+			<-doneCh
+			rmCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = storage.RetrySharingViolation(rmCtx, func() error {
+				rmErr := os.Remove(stagedPath)
+				if os.IsNotExist(rmErr) {
+					return nil
+				}
+				return rmErr
+			})
+		}()
+	}
+	return job, nil
 }
 
 func (b *nodeWebBackend) CancelTransfer(transferID string) (model.TransferJob, bool) {
@@ -117,7 +137,14 @@ func (b *nodeWebBackend) CancelTransfer(transferID string) (model.TransferJob, b
 }
 
 func (b *nodeWebBackend) ListHistory(ctx context.Context) ([]model.HistoryRecord, error) {
-	return b.node.History().List(ctx)
+	recs, err := b.node.History().List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if recs == nil {
+		return []model.HistoryRecord{}, nil
+	}
+	return recs, nil
 }
 
 func (b *nodeWebBackend) Broker() *progress.Broker {

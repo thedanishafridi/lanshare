@@ -376,8 +376,8 @@ func (s *Service) handleDatagram(data []byte, remoteAddr net.Addr) {
 		s.cfg.Logger.Debug("ignoring invalid discovery beacon", "remote", remoteAddr.String(), "err", err)
 		return
 	}
-	// Always ignore our own beacons.
-	if beacon.PeerID == s.cfg.PeerID {
+	// Always ignore our own beacons and reject reserved manual-peer ID prefixes.
+	if beacon.PeerID == s.cfg.PeerID || strings.HasPrefix(beacon.PeerID, "manual-") {
 		return
 	}
 

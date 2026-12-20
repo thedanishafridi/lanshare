@@ -255,3 +255,38 @@ func TestTwoServicesExchangeBeaconsOverLoopback(t *testing.T) {
 		t.Fatal("timed out waiting for Service A to discover Service B over loopback UDP")
 	}
 }
+
+func TestBeaconWithManualPrefixCannotHijackManualPeer(t *testing.T) {
+	store := syncstate.NewStore(3)
+	svc, err := NewService(Config{
+		PeerID:        "self-id-1",
+		Name:          "Alice",
+		TCPPort:       9100,
+		DiscoveryPort: 0,
+	}, store)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	if _, err := svc.RegisterManualPeer("10.0.0.5:9000", "Pinned-Server"); err != nil {
+		t.Fatalf("RegisterManualPeer: %v", err)
+	}
+	spoofPayload, err := protocol.EncodeBeacon(protocol.DiscoveryBeacon{
+		PeerID:        syncstate.ManualPeerID("10.0.0.5:9000"),
+		Name:          "Evil-Hijacker",
+		TCPPort:       9999,
+		Version:       protocol.ProtocolVersion,
+		TimestampUnix: time.Now().Unix(),
+	})
+	if err != nil {
+		t.Fatalf("EncodeBeacon: %v", err)
+	}
+	svc.handleDatagram(spoofPayload, &net.UDPAddr{IP: net.ParseIP("10.0.0.99"), Port: 9999})
+
+	rec, ok := store.GetPeer(syncstate.ManualPeerID("10.0.0.5:9000"))
+	if !ok {
+		t.Fatal("manual peer disappeared")
+	}
+	if rec.Peer.Name != "Pinned-Server" || !rec.Peer.Manual || rec.Peer.IP != "10.0.0.5" {
+		t.Fatalf("manual peer was modified by spoofed beacon: %+v", rec.Peer)
+	}
+}

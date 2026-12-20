@@ -484,6 +484,7 @@ func (s *Server) handlePushTransfer(w http.ResponseWriter, r *http.Request) {
 
 	job, err := s.backend.StartPush(r.Context(), peerID, peerAddr, stagedRelPath)
 	if err != nil {
+		cleanupStaged()
 		writeAPIError(w, http.StatusBadRequest, "PUSH_FAILED", err.Error())
 		return
 	}
