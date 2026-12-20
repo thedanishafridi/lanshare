@@ -133,7 +133,9 @@
   }
 
   function peerAddr(p) {
-    return p ? `${p.ip}:${p.port}` : '';
+    if (!p) return '';
+    const ip = String(p.ip || '');
+    return ip.includes(':') && !ip.startsWith('[') ? `[${ip}]:${p.port}` : `${ip}:${p.port}`;
   }
 
   function sentence(s) {
@@ -254,6 +256,11 @@
     S.peers = Array.isArray(data.peers) ? data.peers : [];
     const offers = Array.isArray(data.offers) ? data.offers : [];
     S.offers = new Map(offers.map((o) => [o.transfer_id, o]));
+    if (isOpen(offerEl) && S.offerShown) {
+      const cur = S.offers.get(S.offerShown);
+      if (!cur) closeOffer(false);
+      else if (cur.status !== 'pending') renderOffer();
+    }
     const next = new Map();
     for (const j of data.transfers || []) {
       next.set(j.transfer_id, { ...(S.transfers.get(j.transfer_id) || {}), ...j });
@@ -270,7 +277,7 @@
   }
 
   function setHistory(records) {
-    S.history = [...records].sort((a, b) => toMs(b.finished_at || b.started_at) - toMs(a.finished_at || a.started_at));
+    S.history = records.toSorted((a, b) => toMs(b.finished_at || b.started_at) - toMs(a.finished_at || a.started_at));
   }
 
   function upsertTransfer(patch) {
@@ -502,7 +509,7 @@
   scrim.addEventListener('click', () => {
     if (isOpen(offerEl)) hideOffer();
     else {
-      const panel = [...stack].reverse().find((s) => PANELS.includes(s.node));
+      const panel = stack.toReversed().find((s) => PANELS.includes(s.node));
       if (panel) closeLayer(panel.node);
     }
   });
@@ -1061,7 +1068,22 @@
       const res = await apiPostJSON('/api/transfers/pull', { peer_id: peer.id, peer_addr: peerAddr(peer), rel_path: f.rel_path });
       const job = res.job || {};
       const id = res.transfer_id || job.transfer_id;
-      upsertTransfer({ direction: 'recv', kind: 'pull', peer_id: peer.id, peer_name: peer.name, peer_addr: peerAddr(peer), file_name: f.name, file_size: f.size, state: res.state || 'queued', created_at: new Date().toISOString(), ...job, transfer_id: id });
+      const known = S.transfers.get(id) || {};
+      const merged = {
+        direction: 'recv',
+        kind: 'pull',
+        peer_id: peer.id,
+        peer_name: peer.name,
+        peer_addr: peerAddr(peer),
+        file_name: f.name,
+        state: res.state || 'queued',
+        created_at: new Date().toISOString(),
+        ...job,
+        ...known,
+        file_size: known.file_size || job.file_size || f.size || 0,
+        transfer_id: id,
+      };
+      S.transfers.set(id, merged);
       S.pullKeys.set(`${peer.id}|${f.rel_path}`, id);
       S.dismissed.delete(id);
       renderTransfers();
@@ -1700,7 +1722,21 @@
       if (yes) {
         const job = res.job || {};
         const id = res.transfer_id || job.transfer_id || o.transfer_id;
-        upsertTransfer({ direction: 'recv', kind: 'push', peer_id: o.sender_id, peer_name: o.sender_name, peer_addr: o.sender_addr, file_name: o.file_name, file_size: o.file_size, state: 'handshaking', created_at: new Date().toISOString(), ...job, transfer_id: id });
+        const known = S.transfers.get(id) || {};
+        S.transfers.set(id, {
+          direction: 'recv',
+          kind: 'push',
+          peer_id: o.sender_id,
+          peer_name: o.sender_name,
+          peer_addr: o.sender_addr,
+          file_name: o.file_name,
+          state: 'handshaking',
+          created_at: new Date().toISOString(),
+          ...job,
+          ...known,
+          file_size: known.file_size || job.file_size || o.file_size || 0,
+          transfer_id: id,
+        });
         renderTransfers();
         openTransfer(id);
       } else {
@@ -1896,7 +1932,10 @@
     if (restore) {
       const id = histTrigger && histTrigger.closest('.hist-row') ? histTrigger.closest('.hist-row').dataset.id : '';
       const row = id ? $(`.hist-row[data-id="${CSS.escape(id)}"] > button`) : null;
-      requestAnimationFrame(() => (row || focusables(historySheet)[0]).focus({ preventScroll: true }));
+      requestAnimationFrame(() => {
+        const target = row || focusables(historySheet)[0];
+        if (target) target.focus({ preventScroll: true });
+      });
     }
     return true;
   }
