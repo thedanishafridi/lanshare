@@ -24,6 +24,10 @@ import (
 const (
 	// DefaultIODeadline is the per-frame read/write deadline applied when ctx has no closer deadline.
 	DefaultIODeadline = 30 * time.Second
+	// partMetaFlushBytes and partMetaFlushInterval bound how often ReceiveFile fsyncs .meta.json
+	// mid-stream; exact progress is always flushed on clean/error exit and before verification.
+	partMetaFlushBytes    int64 = 1 << 20
+	partMetaFlushInterval       = 250 * time.Millisecond
 )
 
 var (
@@ -321,6 +325,20 @@ func ReceiveFile(
 	defer stopCancel()
 
 	currentOffset := startOffset
+	lastMetaOffset := startOffset
+	lastMetaSavedAt := time.Now()
+	partCleanedUp := false
+	verifiedCommit := false
+	defer func() {
+		if !fileClosed {
+			_ = closePart(true)
+		}
+		if metaPath != "" && !partCleanedUp && !verifiedCommit && currentOffset > lastMetaOffset {
+			meta.BytesWritten = currentOffset
+			_ = savePartMeta(context.Background(), metaPath, meta)
+		}
+	}()
+
 	startedAt := time.Now()
 
 	for {
@@ -357,10 +375,12 @@ func ReceiveFile(
 			currentOffset += n
 			meta.BytesWritten = currentOffset
 
-			if metaPath != "" {
+			if metaPath != "" && (currentOffset-lastMetaOffset >= partMetaFlushBytes || time.Since(lastMetaSavedAt) >= partMetaFlushInterval) {
 				if err := savePartMeta(ctx, metaPath, meta); err != nil {
 					return ReceiveResult{}, fmt.Errorf("update part meta: %w", err)
 				}
+				lastMetaOffset = currentOffset
+				lastMetaSavedAt = time.Now()
 			}
 
 			if onProgress != nil {
@@ -395,6 +415,7 @@ func ReceiveFile(
 			expectedMismatch := expSHA != "" && subtle.ConstantTimeCompare([]byte(actualSHA256), []byte(expSHA)) != 1
 
 			if sizeBad || reportMismatch || expectedMismatch {
+				partCleanedUp = true
 				_ = closePart(false)
 				cleanupCorruptPart(ctx, partPath, metaPath)
 
@@ -417,6 +438,7 @@ func ReceiveFile(
 			}
 
 			// Verified: fsync and close .part handle strictly BEFORE acknowledging.
+			verifiedCommit = true
 			if err := closePart(true); err != nil {
 				return ReceiveResult{}, fmt.Errorf("fsync/close verified part file: %w", err)
 			}
@@ -507,9 +529,6 @@ func savePartMeta(ctx context.Context, metaPath string, meta storage.PartMeta) e
 		return err
 	}
 	return storage.RetrySharingViolation(ctx, func() error {
-		if _, err := os.Stat(metaPath); err == nil {
-			_ = os.Remove(metaPath)
-		}
 		return os.Rename(tmp, metaPath)
 	})
 }
