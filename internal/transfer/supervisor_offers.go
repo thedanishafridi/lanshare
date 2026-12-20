@@ -95,7 +95,11 @@ func (s *Supervisor) handleIncomingPushOffer(
 				}
 			}()
 			cleanup := func() {
-				s.cfg.Store.CancelOfferOnDisconnect(inc.TransferID)
+				if s.cfg.Store.CancelOfferOnDisconnect(inc.TransferID) && s.cfg.OnOffer != nil {
+					expired := inc
+					expired.Status = model.OfferExpired
+					s.cfg.OnOffer(expired)
+				}
 			}
 			return outCh, cleanup, nil
 		})

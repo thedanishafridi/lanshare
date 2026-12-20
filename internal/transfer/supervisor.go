@@ -226,7 +226,14 @@ func (s *Supervisor) runLoop(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			for {
+				select {
+				case msg := <-s.workerMsgCh:
+					s.processWorkerMsg(ctx, msg)
+				default:
+					return
+				}
+			}
 		case conn := <-s.acceptCh:
 			s.wg.Add(1)
 			go func(c net.Conn) {
@@ -236,7 +243,12 @@ func (s *Supervisor) runLoop(ctx context.Context) {
 		case msg := <-s.workerMsgCh:
 			s.processWorkerMsg(ctx, msg)
 		case now := <-ticker.C:
-			s.cfg.Store.ExpireOffers(now.UTC())
+			expired := s.cfg.Store.ExpireOffers(now.UTC())
+			if s.cfg.OnOffer != nil {
+				for _, o := range expired {
+					s.cfg.OnOffer(o)
+				}
+			}
 		}
 	}
 }

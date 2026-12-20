@@ -257,6 +257,8 @@ func acceptAuthenticatedConn(
 		} else {
 			bindAddr = "127.0.0.1:0"
 		}
+	} else if expectedIP.Is6() {
+		bindAddr = "[::]:0"
 	}
 
 	ln, err := net.Listen("tcp", bindAddr)

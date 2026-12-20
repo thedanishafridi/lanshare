@@ -91,7 +91,14 @@ func (s *Supervisor) StartPushWithOptions(
 		s.runPushRetryLoop(loopCtx, transferID, meta, opts, firstReadyCh, finalDoneCh)
 	}()
 
-	if firstErr := <-firstReadyCh; firstErr != nil {
+	var firstErr error
+	select {
+	case firstErr = <-firstReadyCh:
+	case <-ctx.Done():
+		cancelLoop()
+		firstErr = ctx.Err()
+	}
+	if firstErr != nil {
 		return model.TransferJob{}, nil, firstErr
 	}
 	if updated, ok := s.cfg.Store.GetTransfer(transferID); ok {
@@ -220,7 +227,12 @@ func (s *Supervisor) runPushRetryLoop(
 
 		signalFirst(nil)
 
-		outcome := <-aw.attemptDoneCh
+		var outcome attemptOutcome
+		select {
+		case outcome = <-aw.attemptDoneCh:
+		case <-ctx.Done():
+			outcome = attemptOutcome{cancelled: true, errMsg: "cancelled"}
+		}
 		switch {
 		case outcome.completed:
 			finalJob := s.finalizeCompleted(transferID, outcome)

@@ -23,7 +23,16 @@ func (s *Supervisor) waitRetryBackoff(ctx context.Context, transferID string, re
 	now := time.Now().UTC()
 	if job, ok := s.cfg.Store.GetTransfer(transferID); ok {
 		if job.State == model.StateHandshaking || job.State == model.StateTransferring {
-			_, _ = s.cfg.Store.UpdateTransferState(transferID, model.StateRetrying, reason, now)
+			if updated, err := s.cfg.Store.UpdateTransferState(transferID, model.StateRetrying, reason, now); err == nil && s.cfg.OnProgress != nil {
+				s.cfg.OnProgress(model.ProgressEvent{
+					TransferID:       transferID,
+					WorkerPID:        updated.WorkerPID,
+					State:            model.StateRetrying,
+					BytesTransferred: updated.BytesTransferred,
+					TotalBytes:       updated.FileSize,
+					Timestamp:        now,
+				})
+			}
 		}
 	}
 	s.cfg.Logger.Info("scheduling parent-owned transfer retry",

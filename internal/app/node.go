@@ -252,6 +252,66 @@ func (n *Node) Start(ctx context.Context) error {
 	n.coord = coord
 	n.mu.Unlock()
 
+	// Register deterministic ordered shutdown hooks before allocating listeners/workers
+	// so any partial startup failure cleans up every resource created so far.
+	coord.SetHooks(lifecycle.ShutdownHooks{
+		StopHTTP: func(sCtx context.Context) error {
+			n.mu.Lock()
+			ws := n.webServer
+			stopHTTP := n.stopHTTPFn
+			n.mu.Unlock()
+			var errs []error
+			if stopHTTP != nil {
+				if err := stopHTTP(sCtx); err != nil {
+					errs = append(errs, err)
+				}
+			}
+			// Close SSE streams before Server.Shutdown so open /api/events requests finish cleanly.
+			n.broker.Close()
+			if ws != nil {
+				if err := ws.Stop(sCtx); err != nil {
+					errs = append(errs, err)
+				}
+			}
+			return errors.Join(errs...)
+		},
+		StopUDP: func(sCtx context.Context) error {
+			n.mu.Lock()
+			d := n.disc
+			n.mu.Unlock()
+			if d != nil {
+				return d.Stop()
+			}
+			return nil
+		},
+		StopTCP: func(sCtx context.Context) error {
+			n.mu.Lock()
+			l := n.tcpListener
+			n.mu.Unlock()
+			if l != nil {
+				return l.Close()
+			}
+			return nil
+		},
+		StopWorkers: func(sCtx context.Context) error {
+			n.mu.Lock()
+			s := n.supervisor
+			n.mu.Unlock()
+			if s != nil {
+				return s.Stop()
+			}
+			return nil
+		},
+		Cleanup: func(sCtx context.Context) error {
+			if n.cfg.Dirs.RuntimeFile != "" {
+				if rmErr := os.Remove(n.cfg.Dirs.RuntimeFile); rmErr != nil && !os.IsNotExist(rmErr) {
+					return rmErr
+				}
+			}
+			return nil
+		},
+	})
+
 	if err := n.cfg.Dirs.Ensure(); err != nil {
 		return err
 	}
@@ -403,65 +463,6 @@ func (n *Node) Start(ctx context.Context) error {
 		n.uiAddr = ws.Addr()
 		n.mu.Unlock()
 	}
-
-	// Register deterministic ordered shutdown hooks with lifecycle.Coordinator.
-	coord.SetHooks(lifecycle.ShutdownHooks{
-		StopHTTP: func(sCtx context.Context) error {
-			n.mu.Lock()
-			ws := n.webServer
-			stopHTTP := n.stopHTTPFn
-			n.mu.Unlock()
-			var errs []error
-			if stopHTTP != nil {
-				if err := stopHTTP(sCtx); err != nil {
-					errs = append(errs, err)
-				}
-			}
-			// Close SSE streams before Server.Shutdown so open /api/events requests finish cleanly.
-			n.broker.Close()
-			if ws != nil {
-				if err := ws.Stop(sCtx); err != nil {
-					errs = append(errs, err)
-				}
-			}
-			return errors.Join(errs...)
-		},
-		StopUDP: func(sCtx context.Context) error {
-			n.mu.Lock()
-			d := n.disc
-			n.mu.Unlock()
-			if d != nil {
-				return d.Stop()
-			}
-			return nil
-		},
-		StopTCP: func(sCtx context.Context) error {
-			n.mu.Lock()
-			l := n.tcpListener
-			n.mu.Unlock()
-			if l != nil {
-				return l.Close()
-			}
-			return nil
-		},
-		StopWorkers: func(sCtx context.Context) error {
-			n.mu.Lock()
-			s := n.supervisor
-			n.mu.Unlock()
-			if s != nil {
-				return s.Stop()
-			}
-			return nil
-		},
-		Cleanup: func(sCtx context.Context) error {
-			if n.cfg.Dirs.RuntimeFile != "" {
-				if rmErr := os.Remove(n.cfg.Dirs.RuntimeFile); rmErr != nil && !os.IsNotExist(rmErr) {
-					return rmErr
-				}
-			}
-			return nil
-		},
-	})
 
 	if err := n.writeRuntimeFile(); err != nil {
 		_ = n.Stop()

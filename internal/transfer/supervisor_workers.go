@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"lanshare/internal/ipc"
@@ -49,7 +50,7 @@ type activeWorker struct {
 	attemptDoneOnce    sync.Once
 	doneCh             chan model.TransferJob
 	doneOnce           sync.Once
-	cancelRequested    bool
+	cancelRequested    atomic.Bool
 	terminalRecorded   bool
 
 	// Last reported terminal signal from stdout before process exit.
@@ -96,7 +97,7 @@ func (s *Supervisor) CancelTransfer(transferID string) (ipc.ExitResult, bool) {
 	}
 	aw, ok := s.active[transferID]
 	if ok {
-		aw.cancelRequested = true
+		aw.cancelRequested.Store(true)
 	}
 	s.mu.Unlock()
 	return s.ipcSup.Cancel(transferID, ipc.DefaultGraceTimeout)
@@ -162,6 +163,15 @@ func (s *Supervisor) spawnManagedWorker(
 			}
 		}
 		exitRes := proc.Wait()
+		doneCh := s.supervisorDoneCh()
+		select {
+		case <-doneCh:
+			s.releaseWorkerPermit(aw)
+			aw.failListening()
+			aw.notifyAttemptDone(attemptOutcome{cancelled: true, workerPID: proc.PID(), errMsg: "supervisor stopped"})
+			return
+		default:
+		}
 		select {
 		case s.workerMsgCh <- workerPipeMsg{
 			transferID: cmd.TransferID,
@@ -169,7 +179,7 @@ func (s *Supervisor) spawnManagedWorker(
 			kind:       workerMsgExited,
 			exit:       exitRes,
 		}:
-		case <-s.supervisorDoneCh():
+		case <-doneCh:
 			s.releaseWorkerPermit(aw)
 			aw.failListening()
 			aw.notifyAttemptDone(attemptOutcome{cancelled: true, workerPID: proc.PID(), errMsg: "supervisor stopped"})
@@ -250,8 +260,9 @@ func (s *Supervisor) processWorkerMsg(ctx context.Context, msg workerPipeMsg) {
 			aw.failedSeen = true
 			aw.failedErr = ev.Error
 			if !aw.parentManagedRetry {
+				s.forgetAcceptedPush(msg.transferID)
 				termState := model.StateFailed
-				if aw.cancelRequested {
+				if aw.cancelRequested.Load() {
 					termState = model.StateCancelled
 				}
 				if !aw.terminalRecorded {
@@ -273,7 +284,7 @@ func (s *Supervisor) processWorkerMsg(ctx context.Context, msg workerPipeMsg) {
 
 		outcome := attemptOutcome{
 			completed:  aw.completedSeen,
-			cancelled:  aw.cancelRequested,
+			cancelled:  aw.cancelRequested.Load(),
 			sha256:     aw.completedSHA,
 			bytesDone:  aw.completedDone,
 			totalBytes: aw.completedTot,
@@ -294,9 +305,10 @@ func (s *Supervisor) processWorkerMsg(ctx context.Context, msg workerPipeMsg) {
 
 		finalJob, ok := s.cfg.Store.GetTransfer(msg.transferID)
 		if !aw.parentManagedRetry {
+			s.forgetAcceptedPush(msg.transferID)
 			if ok && !aw.terminalRecorded && !finalJob.State.IsTerminal() {
 				termState := model.StateFailed
-				if aw.cancelRequested {
+				if aw.cancelRequested.Load() {
 					termState = model.StateCancelled
 				}
 				aw.terminalRecorded = true

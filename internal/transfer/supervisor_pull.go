@@ -98,7 +98,14 @@ func (s *Supervisor) StartPullWithOptions(
 		s.runPullRetryLoop(loopCtx, transferID, normRel, opts, firstReadyCh, finalDoneCh)
 	}()
 
-	if firstErr := <-firstReadyCh; firstErr != nil {
+	var firstErr error
+	select {
+	case firstErr = <-firstReadyCh:
+	case <-ctx.Done():
+		cancelLoop()
+		firstErr = ctx.Err()
+	}
+	if firstErr != nil {
 		return model.TransferJob{}, nil, firstErr
 	}
 	if updated, ok := s.cfg.Store.GetTransfer(transferID); ok {
@@ -199,10 +206,16 @@ func (s *Supervisor) runPullRetryLoop(
 			continue
 		}
 
-		// Learn file metadata from REDIRECT for subsequent resume attempts.
+		// Learn file metadata from REDIRECT for subsequent resume attempts and Store snapshot.
 		if redir.File.Size > 0 {
 			knownSize = redir.File.Size
 			knownModTime = redir.File.ModTimeUnix
+			_, _ = s.cfg.Store.ApplyProgress(model.ProgressEvent{
+				TransferID:       transferID,
+				TotalBytes:       redir.File.Size,
+				BytesTransferred: redir.Offset,
+				Timestamp:        time.Now().UTC(),
+			})
 		}
 
 		peerHost, _, err := net.SplitHostPort(opts.PeerAddr)
@@ -252,7 +265,12 @@ func (s *Supervisor) runPullRetryLoop(
 		// First worker spawned cleanly -> unblock StartPull caller with WorkerPID populated.
 		signalFirst(nil)
 
-		outcome := <-aw.attemptDoneCh
+		var outcome attemptOutcome
+		select {
+		case outcome = <-aw.attemptDoneCh:
+		case <-ctx.Done():
+			outcome = attemptOutcome{cancelled: true, errMsg: "cancelled"}
+		}
 		switch {
 		case outcome.completed:
 			finalJob := s.finalizeCompleted(transferID, outcome)

@@ -126,10 +126,15 @@ func (s *SendSemaphore) Acquire(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("create cancel event: %w", err)
 		}
-		defer func() { _ = windows.CloseHandle(cancelEvt) }()
 		stop := make(chan struct{})
-		defer close(stop)
+		exited := make(chan struct{})
+		defer func() {
+			close(stop)
+			<-exited
+			_ = windows.CloseHandle(cancelEvt)
+		}()
 		go func() {
+			defer close(exited)
 			select {
 			case <-done:
 				_ = windows.SetEvent(cancelEvt)
