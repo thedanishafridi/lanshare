@@ -51,7 +51,7 @@ Evidence from `go test -race ./...` (15 packages):
 
 - Plaintext TCP on a trusted LAN; TLS and internet relay are out of scope per the proposal.
 - Discovery beacons are unauthenticated, so any LAN host can announce itself as a peer.
-- Future work: folder transfers, per-transfer bandwidth caps, and Linux backends (`lock_unix.go`, `job_unix.go`).
+- Future work: folder transfers, per-transfer bandwidth caps, and optional TLS encryption for untrusted networks.
 
 ## Demo script (5 to 7 minutes)
 

@@ -13,7 +13,7 @@ The step-by-step logs kept during the original build (state, decisions, history)
 **Any protocol gap discovered during implementation or testing MUST be resolved by updating `internal/protocol`, its unit/round-trip tests, and this document (`docs/architecture.md`) — never by introducing ad-hoc side-channel workarounds or undocumented payload hacks.**
 
 ### 1.3 Local-Only Workflow Rule
-All development and git checkpoints stay strictly local inside `e:\Anti-Gravity\CanYou` (`git add -A` / `git commit` only; no remotes or external uploads).
+All development and git checkpoints remain local-first within the project repository (`git add -A` / `git commit` only; no unrequested remote pushes).
 
 ---
 
