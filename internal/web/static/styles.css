@@ -43,6 +43,7 @@
   --blue: #4b7bd8;
   --blue-ink: #3563c0;
   --orbit: #cfcfd5;
+  --sky: #a9a9b1;
   --dev-shell: #e9e9ec;
   --dev-glass: #f6f6f8;
   --dev-line: #3c3c40;
@@ -63,43 +64,43 @@
   color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --canvas: #0f0f11;
-    --card: #1a1a1d;
-    --ink: #f2f2f4;
-    --ink-2: #d4d4d9;
-    --meta: #9d9da5;
-    --faint: #6c6c74;
-    --line: #2a2a2f;
-    --line-2: #3a3a40;
-    --fill: #2a2a2f;
-    --fill-2: #34343a;
-    --kv-shell: #242428;
-    --primary: #f2f2f4;
-    --primary-ink: #141416;
-    --primary-hover: #ffffff;
-    --green: #3ccf66;
-    --green-ink: #5ad57e;
-    --red: #ff6166;
-    --red-ink: #ff7b7f;
-    --amber: #f0b03a;
-    --amber-ink: #f0b03a;
-    --blue: #7ea3ee;
-    --blue-ink: #8fb0f2;
-    --orbit: #34343a;
-    --dev-shell: #2c2c31;
-    --dev-glass: #1f1f23;
-    --dev-line: #9d9da5;
-    --dev-base: #4a4a51;
-    --dev-notch: #707078;
-    --scrim: rgb(0 0 0 / 0.45);
-    --focus-ring: rgb(242 242 244 / 0.6);
-    --shadow-tile: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 12px 30px -10px rgb(0 0 0 / 0.6);
-    --shadow-card: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 18px 48px -12px rgb(0 0 0 / 0.6);
-    --shadow-float: 0 1px 0 rgb(255 255 255 / 0.05) inset, 0 32px 90px -16px rgb(0 0 0 / 0.75);
-    color-scheme: dark;
-  }
+/* data-theme is always set before first paint (index.html), from storage or the system. */
+:root[data-theme="dark"] {
+  --canvas: #0f0f11;
+  --card: #1a1a1d;
+  --ink: #f2f2f4;
+  --ink-2: #d4d4d9;
+  --meta: #9d9da5;
+  --faint: #6c6c74;
+  --line: #2a2a2f;
+  --line-2: #3a3a40;
+  --fill: #2a2a2f;
+  --fill-2: #34343a;
+  --kv-shell: #242428;
+  --primary: #f2f2f4;
+  --primary-ink: #141416;
+  --primary-hover: #ffffff;
+  --green: #3ccf66;
+  --green-ink: #5ad57e;
+  --red: #ff6166;
+  --red-ink: #ff7b7f;
+  --amber: #f0b03a;
+  --amber-ink: #f0b03a;
+  --blue: #7ea3ee;
+  --blue-ink: #8fb0f2;
+  --orbit: #34343a;
+  --sky: #5a5a63;
+  --dev-shell: #2c2c31;
+  --dev-glass: #1f1f23;
+  --dev-line: #9d9da5;
+  --dev-base: #4a4a51;
+  --dev-notch: #707078;
+  --scrim: rgb(0 0 0 / 0.45);
+  --focus-ring: rgb(242 242 244 / 0.6);
+  --shadow-tile: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 12px 30px -10px rgb(0 0 0 / 0.6);
+  --shadow-card: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 18px 48px -12px rgb(0 0 0 / 0.6);
+  --shadow-float: 0 1px 0 rgb(255 255 255 / 0.05) inset, 0 32px 90px -16px rgb(0 0 0 / 0.75);
+  color-scheme: dark;
 }
 
 *,
@@ -235,10 +236,8 @@ input {
   stroke-linejoin: round;
 }
 
-@media (prefers-color-scheme: dark) {
-  .badge .b-page {
-    fill: #2a2a2f;
-  }
+[data-theme="dark"] .badge .b-page {
+  fill: #2a2a2f;
 }
 
 .mono {
@@ -284,45 +283,40 @@ input {
   pointer-events: auto;
 }
 
-/* Mark: two devices joined by one S-shaped route. Ink tile, canvas glyph; flips with the theme. */
+/* Mark: a bee with file pages for wings and the wireless symbol for a body. */
 .mark {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   user-select: none;
 }
 
-.mark-glyph {
+.bee {
+  --bg: var(--canvas);
+
   display: block;
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 36px;
+  margin: -4px 0 -4px -3px;
   flex: none;
   overflow: visible;
 }
 
-.mg-tile {
-  fill: var(--ink);
+.bee .w1 {
+  transform-origin: 66px 52px;
 }
 
-.mg-route {
-  fill: none;
-  stroke: var(--canvas);
-  stroke-width: 3.2;
-  stroke-linecap: round;
+.bee .w2 {
+  transform-origin: 66px 55px;
 }
 
-.mg-node {
-  fill: var(--canvas);
-  transform-box: fill-box;
-  transform-origin: center;
+.bee .head {
+  transform-origin: 60px 40px;
 }
 
-.mg-packet {
-  fill: var(--ink);
-  opacity: 0;
-  offset-path: path("M22 8.5h-7.2a4.25 4.25 0 0 0 0 8.5h2.4a4.25 4.25 0 0 1 0 8.5H10");
-  offset-rotate: 0deg;
-  offset-distance: 0%;
+.bee .arc {
+  transform-origin: 60px 106px;
+  transition: opacity 260ms var(--ease-out);
 }
 
 .mark-word {
@@ -332,64 +326,41 @@ input {
   line-height: 1;
 }
 
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .mark:hover .mg-packet {
-    animation: mg-run 900ms var(--ease-io) both;
-  }
-
-  .mark:hover .mg-node:nth-of-type(2) {
-    animation: mg-land 900ms var(--ease-out) both;
-  }
+/* Header actions: bare glyphs in a 44px hit area. The outer glyph lines up with the header's right edge. */
+.top-actions {
+  display: flex;
+  gap: 2px;
+  margin-right: -11px;
 }
 
-@keyframes mg-run {
-  0% {
-    offset-distance: 0%;
-    opacity: 0;
-  }
-  12% {
-    opacity: 1;
-  }
-  88% {
-    opacity: 1;
-  }
-  100% {
-    offset-distance: 100%;
-    opacity: 0;
-  }
-}
-
-@keyframes mg-land {
-  0%,
-  80% {
-    transform: none;
-  }
-  90% {
-    transform: scale(1.18);
-  }
-  100% {
-    transform: none;
-  }
-}
-
-.round-btn {
+.bare-btn {
   position: relative;
   display: grid;
   place-items: center;
   width: 44px;
   height: 44px;
-  border-radius: 50%;
-  background: var(--card);
-  color: var(--ink-2);
-  box-shadow: var(--shadow-tile);
-  transition: transform 160ms var(--ease-out), color 160ms var(--ease-out);
+  color: var(--meta);
+  transition: color 160ms var(--ease-out);
 }
 
-.round-btn:active {
-  transform: scale(0.94);
+.bare-btn .icon {
+  width: 22px;
+  height: 22px;
+  transition: transform 220ms var(--ease-out);
 }
 
-.round-btn-dot {
+.bare-btn:active .icon {
+  transform: scale(0.88);
+}
+
+/* Focus without a circle: a short bar under the glyph. */
+.bare-btn:focus-visible:not(input, textarea),
+.close-btn:focus-visible:not(input, textarea) {
+  box-shadow: 0 14.5px 0 -12px var(--ink);
+  color: var(--ink);
+}
+
+.bare-btn-dot {
   position: absolute;
   top: 9px;
   right: 9px;
@@ -397,7 +368,100 @@ input {
   height: 8px;
   border-radius: 50%;
   background: var(--green);
-  box-shadow: 0 0 0 2px var(--card);
+  box-shadow: 0 0 0 2px var(--canvas);
+}
+
+.ghost {
+  overflow: visible;
+}
+
+.gh-fill {
+  fill: currentColor;
+  stroke: none;
+  opacity: 0;
+  transition: opacity 180ms var(--ease-out);
+}
+
+.gh-eyes {
+  stroke-width: 1.9;
+  transition: opacity 120ms var(--ease-out);
+}
+
+.ghost-btn[aria-pressed="true"] {
+  color: var(--ink);
+}
+
+.ghost-btn[aria-pressed="true"] .gh-fill {
+  opacity: 1;
+}
+
+.ghost-btn[aria-pressed="true"] .gh-eyes {
+  opacity: 0;
+}
+
+.ghost-btn[aria-pressed="true"] .gh-float {
+  transform-origin: 12px 12px;
+  animation: gh-rise 420ms var(--ease-out), gh-float 3.6s 420ms ease-in-out infinite;
+}
+
+@keyframes gh-rise {
+  from {
+    transform: translateY(3px) scale(0.9);
+  }
+}
+
+@keyframes gh-float {
+  0%,
+  100% {
+    transform: none;
+  }
+  30% {
+    transform: translateY(-1.6px) rotate(-4deg);
+  }
+  70% {
+    transform: translateY(0.5px) rotate(3deg);
+  }
+}
+
+/* Tooltips, for icon-only controls. */
+[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 50%;
+  z-index: 8;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #1d1d1f;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translate(-50%, -3px);
+  transition: opacity 120ms var(--ease-out), transform 160ms var(--ease-out);
+  pointer-events: none;
+}
+
+[data-theme="dark"] [data-tip]::after {
+  background: #34343a;
+}
+
+/* The last one hugs the header's edge instead of hanging off the window. */
+.top-actions > :last-child::after {
+  right: 6px;
+  left: auto;
+  transform: translate(0, -3px);
+}
+
+[data-tip]:focus-visible::after {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.top-actions > :last-child:focus-visible::after {
+  transform: none;
 }
 
 /* ---------- Stage: you in the middle, peers on the orbit ---------- */
@@ -433,6 +497,196 @@ input {
 
 .orbit.is-outer {
   opacity: 0.55;
+}
+
+/* Your own small orbit carries the theme: a sun over the day half, a moon over the night half. */
+.me-wrap {
+  --sky-r: calc(var(--tile-me) / 2 + 24px);
+}
+
+.sky,
+.theme-body {
+  position: absolute;
+  top: calc(var(--tile-me) / 2);
+  left: 50%;
+}
+
+.sky {
+  width: calc(var(--sky-r) * 220 / 98);
+  height: calc(var(--sky-r) * 220 / 98);
+  overflow: visible;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+
+/* The half you are in is quiet; the half you could go to is brighter. */
+.sky-day,
+.sky-night {
+  fill: var(--orbit);
+  transition: fill 260ms var(--ease-out);
+}
+
+[data-theme="light"] .sky-night,
+[data-theme="dark"] .sky-day {
+  fill: var(--sky);
+}
+
+.theme-body {
+  --a: -48deg;
+  z-index: 1;
+  width: 44px;
+  height: 44px;
+  margin: -22px 0 0 -22px;
+  border-radius: 50%;
+  touch-action: none;
+  cursor: grab;
+  transform: translate(calc(sin(var(--a)) * var(--sky-r)), calc(cos(var(--a)) * var(--sky-r) * -1));
+}
+
+[data-theme="dark"] .theme-body {
+  --a: 48deg;
+}
+
+.theme-body svg {
+  position: relative;
+  display: block;
+  width: 40px;
+  height: 40px;
+  margin: 2px;
+  overflow: visible;
+  transition: transform 260ms var(--ease-out);
+}
+
+/* The ring is cut where the body stands, so its dots never run through the rays. */
+.theme-body::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: var(--canvas);
+}
+
+.theme-body:active svg,
+.theme-body.is-held svg {
+  transform: scale(1.14);
+}
+
+.theme-body.is-held,
+.is-turning,
+.is-turning * {
+  cursor: grabbing;
+}
+
+.theme-body:focus-visible:not(input, textarea) {
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+
+.tb-rays {
+  fill: none;
+  stroke: #f0a42c;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.tb-rays,
+.tb-sun,
+.tb-moon,
+.tb-bite {
+  transition: transform 520ms var(--ease-out), opacity 260ms var(--ease-out);
+}
+
+.tb-moon {
+  opacity: 0;
+  transform: rotate(-40deg) scale(0.8);
+}
+
+.tb-bite {
+  transform: translate(17px, -14px);
+}
+
+[data-shows="dark"] .tb-rays {
+  opacity: 0;
+  transform: rotate(50deg) scale(0.5);
+}
+
+[data-shows="dark"] .tb-sun {
+  opacity: 0;
+}
+
+[data-shows="dark"] .tb-moon {
+  opacity: 1;
+  transform: scale(1.3);
+}
+
+[data-shows="dark"] .tb-bite {
+  transform: translate(5.6px, -4.2px);
+}
+
+/* Theme flip: colours change in one frame, then the new page opens from the body as a circle. */
+.is-flipping *,
+.is-flipping *::before,
+.is-flipping *::after {
+  transition: none !important;
+}
+
+.is-spreading .theme-body {
+  view-transition-name: theme-body;
+}
+
+::view-transition {
+  pointer-events: none;
+}
+
+::view-transition-image-pair(root) {
+  isolation: auto;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-group(theme-body),
+::view-transition-new(theme-body) {
+  animation: none;
+}
+
+::view-transition-old(theme-body) {
+  display: none;
+}
+
+/* Hidden: the device thins out behind a dashed rim. */
+.me .tile-me::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1.75px dashed var(--faint);
+  border-radius: 50%;
+  opacity: 0;
+  transition: opacity 320ms var(--ease-out);
+}
+
+.me .tile-me svg {
+  transition: opacity 320ms var(--ease-out);
+}
+
+.is-ghost .me .tile-me {
+  background: color-mix(in srgb, var(--card) 28%, transparent);
+  box-shadow: none;
+}
+
+.is-ghost .me .tile-me::after {
+  opacity: 1;
+}
+
+.is-ghost .me .tile-me svg {
+  opacity: 0.38;
+}
+
+.app[data-conn="live"] .is-ghost .live-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--faint);
 }
 
 .link-line {
@@ -496,7 +750,7 @@ input {
   border-radius: 50%;
   background: var(--card);
   box-shadow: var(--shadow-tile);
-  transition: transform 260ms var(--ease-out), box-shadow 260ms var(--ease-out);
+  transition: transform 260ms var(--ease-out), box-shadow 260ms var(--ease-out), background-color 320ms var(--ease-out);
 }
 
 .tile-me {
@@ -895,7 +1149,28 @@ body.is-dragging .peer.is-over .tile::after {
   height: 17px;
 }
 
-.close-btn,
+/* A bare cross. The hit area overhangs the header so the glyph itself lines up with the content edge. */
+.close-btn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin: -4px -11px -4px 0;
+  color: var(--meta);
+  transition: color 160ms var(--ease-out);
+}
+
+.close-btn .icon {
+  width: 20px;
+  height: 20px;
+  transition: transform 160ms var(--ease-out);
+}
+
+.close-btn:active .icon {
+  transform: scale(0.88);
+}
+
 .icon-btn {
   display: grid;
   place-items: center;
@@ -903,21 +1178,9 @@ body.is-dragging .peer.is-over .tile::after {
   width: 36px;
   height: 36px;
   border-radius: 50%;
+  background: var(--fill);
   color: var(--ink-2);
   transition: transform 160ms var(--ease-out), background-color 160ms var(--ease-out), color 160ms var(--ease-out);
-}
-
-.close-btn {
-  border: 1px solid var(--line);
-}
-
-.close-btn .icon {
-  width: 16px;
-  height: 16px;
-}
-
-.icon-btn {
-  background: var(--fill);
 }
 
 .icon-btn .icon {
@@ -925,7 +1188,6 @@ body.is-dragging .peer.is-over .tile::after {
   height: 17px;
 }
 
-.close-btn:active,
 .icon-btn:active {
   transform: scale(0.92);
 }
@@ -947,9 +1209,40 @@ body.is-dragging .peer.is-over .tile::after {
 }
 
 @media (hover: hover) {
-  .round-btn:hover {
+  .bare-btn:hover {
     color: var(--ink);
-    transform: translateY(-1px);
+  }
+
+  .bare-btn:hover .icon {
+    transform: translateY(-1.5px);
+  }
+
+  .bare-btn:hover:active .icon {
+    transform: scale(0.88);
+  }
+
+  [data-tip]:hover::after {
+    opacity: 1;
+    transform: translate(-50%, 0);
+    transition-delay: 420ms;
+  }
+
+  .top-actions > :last-child:hover::after {
+    transform: none;
+  }
+
+  [data-tip]:active::after,
+  .is-held::after {
+    opacity: 0;
+    transition-delay: 0ms;
+  }
+
+  .theme-body:hover svg {
+    transform: scale(1.1) rotate(8deg);
+  }
+
+  .name-edit:hover .name-mark {
+    color: var(--ink);
   }
 
   .me:hover .tile,
@@ -975,7 +1268,10 @@ body.is-dragging .peer.is-over .tile::after {
     background: var(--fill-2);
   }
 
-  .close-btn:hover,
+  .close-btn:hover {
+    color: var(--ink);
+  }
+
   .icon-btn:hover {
     background: var(--fill-2);
     color: var(--ink);
@@ -993,8 +1289,16 @@ body.is-dragging .peer.is-over .tile::after {
     border-color: var(--faint);
   }
 
-  .dropzone:hover .dz-art svg {
-    transform: translateY(-3px);
+  .dropzone:hover:not(.is-over) .doc-l {
+    transform: translate(-51px, 1px) rotate(-17deg);
+  }
+
+  .dropzone:hover:not(.is-over) .doc-r {
+    transform: translate(51px, 1px) rotate(17deg);
+  }
+
+  .dropzone:hover:not(.is-over) .doc-c {
+    transform: translate(0, -7px) scale(1.12);
   }
 
   .toast-action:hover {
@@ -1227,6 +1531,126 @@ body.is-dragging .peer.is-over .tile::after {
   text-overflow: ellipsis;
 }
 
+/* Rename: title and input share one box, one size and one baseline. The box's fill shifts while you type. */
+.node-pop .pop-head {
+  margin-bottom: 10px;
+}
+
+.name-hint {
+  padding-bottom: 8px;
+  color: var(--meta);
+  font-size: 13px;
+}
+
+.name-box {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  align-items: center;
+}
+
+.name-box .pop-title {
+  min-width: 0;
+}
+
+.name-box.is-editing .pop-title {
+  display: none;
+}
+
+.name-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.name-edit {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+}
+
+.name-edit::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+
+.name-mark {
+  position: relative;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--faint);
+  transition: color 160ms var(--ease-out);
+}
+
+.name-mark .icon {
+  position: absolute;
+  inset: 0;
+  width: 15px;
+  height: 15px;
+  transition: opacity 200ms var(--ease-out);
+}
+
+.nm-check {
+  stroke: var(--green);
+  stroke-width: 2.5;
+  opacity: 0;
+}
+
+.nm-check path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+
+.name-box:is(.is-editing, .is-saved) .nm-pencil {
+  opacity: 0;
+}
+
+.name-box:is(.is-editing, .is-saved) .nm-check {
+  opacity: 1;
+}
+
+.name-box.is-editing .nm-check {
+  stroke: var(--ink);
+}
+
+.name-box.is-editing .nm-check path {
+  stroke-dashoffset: 0;
+}
+
+.name-box.is-saved .nm-check path {
+  animation: draw 420ms var(--ease-out) 60ms forwards;
+}
+
+/* No box: the name stays where it is and only a caret appears in it. */
+.name-input {
+  field-sizing: content;
+  min-width: 2px;
+  max-width: calc(100% - 32px);
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  caret-color: var(--blue, currentColor);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.4;
+}
+
+.node-pop .form-error {
+  margin: 0;
+  padding-bottom: 10px;
+}
+
 .add-pop .pop-title {
   margin-bottom: 14px;
 }
@@ -1243,6 +1667,569 @@ body.is-dragging .peer.is-over .tile::after {
 .node-pop .btn {
   height: 42px;
   margin-top: 12px;
+}
+
+/* Your device: what it shares first, the internals folded away. */
+.share-open,
+.node-more {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+}
+
+.share-open {
+  gap: 8px;
+  height: 52px;
+  padding: 0 12px 0 16px;
+  border-radius: 16px;
+  background: var(--canvas);
+  font-size: 15px;
+  font-weight: 550;
+  transition: background-color 160ms var(--ease-out);
+}
+
+.share-count {
+  margin-left: auto;
+  color: var(--meta);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.share-open .icon,
+.node-more .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--faint);
+}
+
+.share-open .icon {
+  transform: rotate(-90deg);
+}
+
+.node-more {
+  justify-content: space-between;
+  height: 40px;
+  margin: 6px 0 -8px;
+  padding: 0 12px 0 16px;
+  color: var(--meta);
+  font-size: 13px;
+}
+
+.node-more .icon,
+.hist-chev {
+  transition: transform 280ms var(--ease-out);
+}
+
+[aria-expanded="true"] > .icon:last-child,
+[aria-expanded="true"] .hist-chev {
+  transform: rotate(180deg);
+}
+
+#node-details .kv-body {
+  margin-top: 10px;
+}
+
+.node-pop {
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  scrollbar-width: none;
+  translate: 0 var(--lift, 0px);
+  transition: opacity 180ms var(--ease-out), transform 260ms var(--ease-out), translate 280ms var(--ease-out), display 260ms allow-discrete;
+}
+
+/* A batch: two badges, one behind the other. */
+.badge-pile {
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 40px;
+}
+
+.badge-pile .badge {
+  position: absolute;
+  inset: 4px auto auto 0;
+}
+
+.badge-pile .badge:first-child {
+  inset: 0 0 auto auto;
+  transform: rotate(8deg);
+  opacity: 0.7;
+}
+
+.offer-list {
+  margin-top: 10px;
+  padding: 0 4px;
+  color: var(--meta);
+  font-size: 13px;
+}
+
+.offer-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 0;
+}
+
+.offer-list li > span:first-child {
+  overflow: hidden;
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.offer-list li > span:last-child {
+  flex: none;
+}
+
+.hist-batch .fr-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.hist-chev {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+}
+
+.hist-in {
+  margin: 0;
+  padding-left: 26px;
+}
+
+.hd-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.hd-actions .btn {
+  height: 38px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+.section-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-top: 26px;
+}
+
+.text-btn {
+  position: relative;
+  color: var(--meta);
+  font-size: 13px;
+  transition: color 160ms var(--ease-out);
+}
+
+.text-btn::after {
+  content: "";
+  position: absolute;
+  inset: -12px;
+}
+
+#mine-files:has(.empty) {
+  margin-top: 26px;
+}
+
+.dropzone.is-busy {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+/* Paired devices. */
+.share-open + .share-open {
+  margin-top: 6px;
+}
+
+/* Phones. The code stays black on white in both themes, because that is what cameras read best. */
+.add-phone {
+  display: block;
+  min-height: 44px;
+  margin: 6px auto -8px;
+}
+
+.qr-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 0 26px;
+  text-align: center;
+}
+
+.qr-card {
+  display: grid;
+  width: min(264px, 100%);
+  aspect-ratio: 1;
+  margin-bottom: 22px;
+  border: 1px solid var(--line);
+  border-radius: 28px;
+  background: #fff;
+  overflow: hidden;
+}
+
+#qr {
+  width: 100%;
+  height: 100%;
+  fill: #111113;
+  transition: opacity 260ms var(--ease-out), filter 260ms var(--ease-out), transform 520ms var(--ease-sheet);
+}
+
+.qr-box:not([data-state="live"]) #qr {
+  opacity: 0.07;
+  filter: blur(5px);
+  transform: scale(0.94);
+}
+
+.qr-box[data-state="off"] .qr-card {
+  display: none;
+}
+
+/* With phones connected the list leads, and the code or its button follows. */
+#phones-sheet .drawer-scroll {
+  display: flex;
+  flex-direction: column;
+}
+
+#phones-list:not(:empty) {
+  order: -1;
+  margin-bottom: 20px;
+}
+
+.modal-sub,
+.phone-note {
+  text-wrap: balance;
+}
+
+.qr-title:empty,
+.qr-title:empty + .meta:empty {
+  display: none;
+}
+
+.qr-title {
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.qr-box .btn {
+  margin-top: 18px;
+  padding: 0 24px;
+}
+
+.phone-note {
+  display: flex;
+  justify-content: center;
+  gap: 7px;
+  margin: 24px 0 8px;
+  color: var(--meta);
+  font-size: 13px;
+}
+
+.phone-note .icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+}
+
+.pair-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  margin: 0 0 26px;
+  padding: 10px 12px 10px 16px;
+  border-radius: 16px;
+  background: var(--canvas);
+}
+
+.pair-row > .icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--meta);
+}
+
+.pair-row.is-paired > .icon {
+  color: var(--green-ink);
+}
+
+.pair-row .btn {
+  height: 40px;
+  padding: 0 18px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.pair-row .fr-name {
+  font-size: 14px;
+}
+
+.dev-name .icon {
+  width: 13px;
+  height: 13px;
+  margin-left: 5px;
+  color: var(--green-ink);
+  stroke-width: 2.2;
+  vertical-align: -1.5px;
+}
+
+.peer-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 2px 14px;
+  color: var(--amber-ink);
+  font-size: 13px;
+}
+
+.peer-warn .icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 1.5px;
+}
+
+.peer-warn[hidden] {
+  display: none;
+}
+
+.modal-sub.is-warn {
+  color: var(--amber-ink);
+}
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+
+/* The button is a full tap target; the track is drawn inside it. */
+.switch::before {
+  content: "";
+  position: absolute;
+  inset: 9px 0;
+  border-radius: 13px;
+  background: var(--line-2);
+  transition: background-color 220ms var(--ease-out);
+}
+
+.switch:focus-visible:not(input, textarea) {
+  box-shadow: none;
+}
+
+.switch:focus-visible::before {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 12px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.22);
+  transition: transform 320ms var(--ease-sheet), width 200ms var(--ease-out);
+}
+
+.switch[aria-checked="true"]::before {
+  background: var(--green);
+}
+
+.switch[aria-checked="true"]::after {
+  transform: translateX(18px);
+}
+
+/* The knob stretches under the finger, toward where it will go. */
+.switch:active::after {
+  width: 24px;
+}
+
+.switch[aria-checked="true"]:active::after {
+  transform: translateX(14px);
+}
+
+.pair .duo {
+  margin: 0 0 18px;
+}
+
+.pair .duo-dev,
+.pair .duo-dots {
+  transition: transform 700ms var(--ease-sheet), opacity 300ms var(--ease-out);
+}
+
+/* Paired: the gap closes and the two devices stand side by side. */
+.pair[data-state="paired"] .duo-dots {
+  opacity: 0;
+}
+
+.pair[data-state="paired"] .duo-dev:first-child {
+  transform: translateX(26px);
+}
+
+.pair[data-state="paired"] .duo-dev:last-child {
+  transform: translateX(-26px);
+}
+
+.pair-code {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+  height: 64px;
+  margin-bottom: 18px;
+  font-family: var(--mono);
+  font-size: 40px;
+  font-weight: 500;
+  line-height: 64px;
+  font-variant-numeric: tabular-nums;
+  transition: opacity 240ms var(--ease-out), height 420ms var(--ease-sheet), margin 420ms var(--ease-sheet);
+}
+
+.pair-code span {
+  width: 30px;
+  animation: digit-in 520ms var(--ease-out) both;
+  animation-delay: calc(var(--i) * 55ms + 120ms);
+}
+
+.pair-code span:nth-child(3) {
+  margin-right: 16px;
+}
+
+.pair-code span.is-wait {
+  animation: none;
+  color: var(--line-2);
+}
+
+.pair[data-state="paired"] .pair-code,
+.pair[data-state="failed"] .pair-code {
+  height: 0;
+  margin-bottom: 0;
+  opacity: 0;
+}
+
+.pair .actions {
+  margin-top: 22px;
+}
+
+@keyframes digit-in {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+    transform: translateY(18px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pair-code span {
+    animation: none;
+  }
+
+  .pair .duo-dev,
+  .pair-code {
+    transition-duration: 1ms;
+  }
+}
+
+/* The crowd. */
+.more {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.tile-more {
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed var(--line-2);
+  background: var(--bg);
+  box-shadow: none;
+  color: var(--ink-2);
+  font-size: 19px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.more:active .tile {
+  transform: scale(0.96);
+}
+
+.me.is-over .tile {
+  box-shadow: 0 0 0 3px var(--blue);
+}
+
+.find {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 46px;
+  margin: 0 24px 12px;
+  padding: 0 14px;
+  border-radius: 14px;
+  background: var(--canvas);
+}
+
+.find .icon {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  color: var(--faint);
+}
+
+.find input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 16px;
+}
+
+.find input::placeholder {
+  color: var(--faint);
+}
+
+.dev-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+}
+
+.dev-row > button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 64px;
+  padding: 8px 10px;
+  border-radius: 16px;
+  text-align: left;
+  transition: background-color 160ms var(--ease-out);
+}
+
+@media (hover: hover) {
+  .share-open:hover {
+    background: var(--fill);
+  }
+
+  .dev-row > button:hover {
+    background: var(--canvas);
+  }
+
+  .node-more:hover,
+  .text-btn:hover {
+    color: var(--ink);
+  }
 }
 
 /* ---------- Key-value cards (ref: transfer details) ---------- */
@@ -1469,19 +2456,87 @@ body.is-dragging .peer.is-over .tile::after {
   transform: scale(0.99);
 }
 
-.dz-art svg {
+/* Three documents fanned from one stack. Each is its own layer: hover fans them, a held file parts them. */
+.docs {
+  position: relative;
   display: block;
-  width: 132px;
-  height: auto;
-  margin-bottom: 14px;
-  transition: transform 320ms var(--ease-out);
+  width: 190px;
+  height: 118px;
+  margin-bottom: 12px;
 }
 
-.dz-art .card-l,
-.dz-art .card-r {
-  transform-box: fill-box;
-  transform-origin: 50% 100%;
-  transition: transform 360ms var(--ease-out);
+.doc,
+.docs-slot {
+  position: absolute;
+  top: 17px;
+  left: 63px;
+  width: 64px;
+  height: 80px;
+  transform-origin: 50% 90%;
+  /* A little past the mark and back, so letting go reads as cards settling. */
+  transition: transform 460ms cubic-bezier(0.3, 1.36, 0.5, 1), opacity 200ms var(--ease-out);
+}
+
+.doc svg {
+  position: absolute;
+  top: -10px;
+  left: -14px;
+  display: block;
+  width: 92px;
+  height: 112px;
+  overflow: visible;
+}
+
+.doc-l {
+  transform: translate(-44px, 3px) rotate(-12deg);
+}
+
+.doc-r {
+  transform: translate(44px, 3px) rotate(12deg);
+}
+
+.doc-c {
+  transform: translate(0, -2px) scale(1.12);
+}
+
+.docs-ground {
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  width: 150px;
+  height: 14px;
+  margin-left: -75px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(22 30 70 / 0.2), rgb(22 30 70 / 0));
+  transition: transform 460ms var(--ease-out), opacity 300ms var(--ease-out);
+}
+
+[data-theme="dark"] .docs-ground {
+  background: radial-gradient(closest-side, rgb(0 0 0 / 0.7), rgb(0 0 0 / 0));
+}
+
+.docs-slot {
+  width: 76px;
+  height: 92px;
+  margin: -6px 0 0 -6px;
+  overflow: visible;
+  opacity: 0;
+  transform: translate(26px, 10px) scale(0.86);
+}
+
+.slot-face {
+  fill: rgb(75 123 216 / 0.12);
+  stroke: var(--blue);
+  stroke-width: 1.6;
+  stroke-dasharray: 5 4.5;
+  stroke-linecap: round;
+}
+
+.slot-plus {
+  fill: none;
+  stroke: var(--blue);
+  stroke-width: 3;
+  stroke-linecap: round;
 }
 
 .dropzone.is-over {
@@ -1490,16 +2545,46 @@ body.is-dragging .peer.is-over .tile::after {
   background: rgb(75 123 216 / 0.06);
 }
 
-.dropzone.is-over .dz-art svg {
-  transform: translateY(-4px) scale(1.06);
+.dropzone.is-over .doc-l {
+  transform: translate(-108px, -3px) rotate(-17deg);
 }
 
-.dropzone.is-over .card-l {
-  transform: rotate(-8deg) translateX(-4px);
+.dropzone.is-over .doc-r {
+  transform: translate(104px, -3px) rotate(15deg);
 }
 
-.dropzone.is-over .card-r {
-  transform: rotate(8deg) translateX(4px);
+.dropzone.is-over .doc-c {
+  transform: translate(-52px, -11px) rotate(-7deg);
+}
+
+.dropzone.is-over .docs-slot {
+  opacity: 1;
+  transform: translate(26px, -2px);
+}
+
+.dropzone.is-over .docs-ground {
+  opacity: 0.55;
+  transform: scaleX(1.35);
+}
+
+/* Let go: the stack takes the weight of the new file, then rests. */
+.dropzone.is-caught .docs {
+  animation: docs-catch 560ms var(--ease-out);
+}
+
+@keyframes docs-catch {
+  0% {
+    transform: none;
+  }
+  28% {
+    transform: translateY(5px) scale(1.03, 0.95);
+  }
+  62% {
+    transform: translateY(-3px) scale(0.99, 1.02);
+  }
+  100% {
+    transform: none;
+  }
 }
 
 .dz-title {
@@ -1519,6 +2604,10 @@ body.is-dragging .peer.is-over .tile::after {
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
+  /* A finger-sized target that takes no room in the line. */
+  margin: -12px -3px;
+  padding: 12px 6px;
+  border-radius: 10px;
 }
 
 .dz-meta {
@@ -1528,7 +2617,6 @@ body.is-dragging .peer.is-over .tile::after {
   margin: 10px 2px 26px;
   color: var(--meta);
   font-size: 12px;
-  font-style: italic;
 }
 
 .section-title {
@@ -1665,9 +2753,25 @@ body.is-dragging .peer.is-over .tile::after {
 }
 
 .empty svg.folder {
-  width: 112px;
+  width: 136px;
   height: auto;
-  margin-bottom: 16px;
+  margin-bottom: 12px;
+  overflow: visible;
+}
+
+/* The papers slide up out of the pocket once. */
+.f-doc {
+  animation: f-doc 620ms cubic-bezier(0.3, 1.3, 0.5, 1) both;
+}
+
+.f-doc-r {
+  animation-delay: 70ms;
+}
+
+@keyframes f-doc {
+  from {
+    transform: translateY(26px);
+  }
 }
 
 .empty-title {
@@ -2679,9 +3783,9 @@ body.is-dragging .peer.is-over .tile::after {
     min-height: 176px;
   }
 
-  .dz-art svg {
-    width: 104px;
-    margin-bottom: 10px;
+  .docs {
+    margin-bottom: 6px;
+    zoom: 0.86;
   }
 
   .duo-art svg {
@@ -2701,10 +3805,13 @@ body.is-dragging .peer.is-over .tile::after {
     font-size: 14px;
   }
 
-  .icon-btn,
-  .close-btn {
+  .icon-btn {
     width: 44px;
     height: 44px;
+  }
+
+  .close-btn {
+    margin-block: 0;
   }
 }
 
