@@ -21,9 +21,14 @@ type nodeWebBackend struct {
 
 func (b *nodeWebBackend) StateSnapshot(ctx context.Context) protocol.StateResponse {
 	rt := b.node.RuntimeInfo()
+	self := b.node.NodeInfo()
 	history, _ := b.node.History().List(ctx)
 	if history == nil {
 		history = []model.HistoryRecord{}
+	}
+	var pairing *model.Pairing
+	if sup := b.node.Supervisor(); sup != nil {
+		pairing = sup.PairingSnapshot()
 	}
 	return protocol.StateResponse{
 		PeerID:        rt.PeerID,
@@ -33,15 +38,24 @@ func (b *nodeWebBackend) StateSnapshot(ctx context.Context) protocol.StateRespon
 		TCPPort:       rt.TCPPort,
 		DiscoveryPort: rt.UDPPort,
 		UIAddr:        rt.UIAddr,
-		Peers:         b.node.Store().ModelPeersSnapshot(),
+		Peers:         b.node.peers(),
+		Trusted:       b.node.trust.List(),
+		Pairing:       pairing,
+		Phones:        b.node.phoneState(),
 		Offers:        b.node.Store().OffersSnapshot(),
 		Transfers:     b.node.Store().TransfersSnapshot(),
 		History:       history,
+		NameIsDefault: self.NameIsDefault,
+		Ghost:         self.Ghost,
 	}
 }
 
+func (b *nodeWebBackend) UpdateNode(name *string, ghost *bool) (protocol.NodeResponse, error) {
+	return b.node.update(name, ghost)
+}
+
 func (b *nodeWebBackend) PeersSnapshot() []model.Peer {
-	return b.node.Store().ModelPeersSnapshot()
+	return b.node.peers()
 }
 
 func (b *nodeWebBackend) AddManualPeer(addr, name string) (model.Peer, error) {

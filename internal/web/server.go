@@ -17,11 +17,13 @@ import (
 	"sync"
 	"time"
 
+	"lanshare/internal/config"
 	"lanshare/internal/model"
 	"lanshare/internal/progress"
 	"lanshare/internal/protocol"
 	"lanshare/internal/security"
 	"lanshare/internal/storage"
+	"lanshare/internal/transfer"
 )
 
 //go:embed static/*
@@ -58,6 +60,30 @@ type Backend interface {
 	ListHistory(ctx context.Context) ([]model.HistoryRecord, error)
 	Broker() *progress.Broker
 	OutboxDir() string
+	// UpdateNode renames this node and/or sets ghost mode; nil fields are unchanged.
+	UpdateNode(name *string, ghost *bool) (protocol.NodeResponse, error)
+
+	// StartPushBatch sends staged files as one offer; it removes them when the batch ends.
+	StartPushBatch(ctx context.Context, peerID, peerAddr string, files []transfer.BatchSource) (model.TransferJob, model.BatchInfo, error)
+	CancelBatch(batchID string) error
+	OpenReceived(ctx context.Context, transferID string) error
+	RevealReceived(ctx context.Context, transferID string) error
+	SharedDir() string
+	ListShared() ([]protocol.FileMeta, error)
+	DeleteShared(relPath string) (permanent bool, err error)
+	RevealShared() error
+
+	// StartPairing returns once both screens can show the code.
+	StartPairing(ctx context.Context, peerID string) (model.Pairing, error)
+	AnswerPairing(id string, match bool) error
+	SetAutoAccept(fingerprint string, on bool) error
+	RemoveTrusted(fingerprint string) error
+
+	// InvitePhone shows a new code for a phone to scan and returns the new state.
+	InvitePhone() (model.PhoneState, error)
+	EndPhoneInvite()
+	AnswerPhone(id string, allow bool) error
+	DisconnectPhone(id string) error
 }
 
 // Config configures the local HTTP/SSE web UI server.
@@ -133,8 +159,24 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("POST /api/transfers/{id}/cancel", s.handleCancelTransfer)
 	apiMux.HandleFunc("GET /api/history", s.handleGetHistory)
 	apiMux.HandleFunc("GET /api/events", s.handleEventsSSE)
+	apiMux.HandleFunc("POST /api/node", s.handleUpdateNode)
+	apiMux.HandleFunc("POST /api/transfers/batch/{batch_id}/cancel", s.handleCancelBatch)
+	apiMux.HandleFunc("POST /api/history/{transfer_id}/open", s.handleHistoryOpen)
+	apiMux.HandleFunc("POST /api/history/{transfer_id}/reveal", s.handleHistoryReveal)
+	apiMux.HandleFunc("GET /api/shared", s.handleListShared)
+	apiMux.HandleFunc("POST /api/shared", s.handleAddShared)
+	apiMux.HandleFunc("DELETE /api/shared", s.handleDeleteShared)
+	apiMux.HandleFunc("POST /api/shared/reveal", s.handleRevealShared)
+	apiMux.HandleFunc("POST /api/pairings", s.handleStartPairing)
+	apiMux.HandleFunc("POST /api/pairings/{id}", s.handleAnswerPairing)
+	apiMux.HandleFunc("POST /api/trusted/{fingerprint}", s.handleUpdateTrusted)
+	apiMux.HandleFunc("DELETE /api/trusted/{fingerprint}", s.handleRemoveTrusted)
+	apiMux.HandleFunc("POST /api/phones", s.handleInvitePhone)
+	apiMux.HandleFunc("DELETE /api/phones", s.handleEndInvite)
+	apiMux.HandleFunc("POST /api/phones/{id}", s.handleAnswerPhone)
+	apiMux.HandleFunc("DELETE /api/phones/{id}", s.handleDisconnectPhone)
 
-	// Wrap all /api/* routes with loopback Host/Origin and POST-only X-LANShare-Client: 1 checks.
+	// Wrap all /api/* routes with loopback Host/Origin checks and X-LANShare-Client: 1 on POST and DELETE.
 	guardedAPI := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		port := s.allowedPort
@@ -239,6 +281,34 @@ func (s *Server) handleGetPeers(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	var req protocol.NodeUpdateRequest
+	if err := dec.Decode(&req); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid json body: "+err.Error())
+		return
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid json body: data after the object")
+		return
+	}
+	if req.Name == nil && req.Ghost == nil {
+		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "name or ghost is required")
+		return
+	}
+	node, err := s.backend.UpdateNode(req.Name, req.Ghost)
+	switch {
+	case errors.Is(err, config.ErrInvalidName):
+		writeAPIError(w, http.StatusBadRequest, "INVALID_NAME", err.Error())
+	case err != nil:
+		s.logger.Error("node update failed", "err", err)
+		writeAPIError(w, http.StatusInternalServerError, "SETTINGS_ERROR", "could not save settings")
+	default:
+		writeJSON(w, http.StatusOK, node)
+	}
+}
+
 func (s *Server) handleAddPeer(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	var req protocol.AddPeerRequest
@@ -328,16 +398,7 @@ func (s *Server) handlePullTransfer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePushTransfer(w http.ResponseWriter, r *http.Request) {
-	// Enforce upper bound on streaming multipart uploads via http.MaxBytesReader.
-	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxUploadBytes)
-
-	// A client that stops sending would otherwise hold this handler (and a staged file and
-	// its lock) forever. Re-arm a read deadline before every body read.
-	rc := http.NewResponseController(w)
-	r.Body = &idleDeadlineBody{ReadCloser: r.Body, rc: rc, idle: s.cfg.UploadIdleTimeout}
-	// The deadline is deliberately not cleared on return: the server resets the connection
-	// deadline itself before it reads the next request, and clearing it earlier stops Go 1.26
-	// from delivering the 408 to the stalled client.
+	s.uploadBody(w, r)
 
 	mr, err := r.MultipartReader()
 	if err != nil {
@@ -351,10 +412,14 @@ func (s *Server) handlePushTransfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var peerID, peerAddr, stagedPath, stagedRelPath string
+	// Files are staged flat in outbox/; rels holds where each one goes on the peer.
+	var peerID, peerAddr, rel string
+	var staged []transfer.BatchSource
+	var stagedPaths []string
+	nested := false
 	cleanupStaged := func() {
-		if stagedPath != "" {
-			_ = os.Remove(stagedPath)
+		for _, p := range stagedPaths {
+			_ = os.Remove(p)
 		}
 	}
 
@@ -398,11 +463,31 @@ func (s *Server) handlePushTransfer(w http.ResponseWriter, r *http.Request) {
 			}
 			peerAddr = v
 
-		case protocol.MultipartFieldFile:
-			if stagedPath != "" {
-				_ = part.Close()
-				continue
+		case protocol.MultipartFieldPath:
+			v, readErr := readRawFormValue(part)
+			_ = part.Close()
+			if readErr != nil {
+				cleanupStaged()
+				writeFormValueError(w, readErr)
+				return
 			}
+			rel = v
+
+		case protocol.MultipartFieldFile:
+			if len(staged) >= transfer.MaxBatchFiles {
+				cleanupStaged()
+				writeAPIError(w, http.StatusBadRequest, "TOO_MANY_FILES", fmt.Sprintf("at most %d files in one send", transfer.MaxBatchFiles))
+				return
+			}
+			want, pathErr := partPath(rel, part)
+			rel = ""
+			if pathErr != nil {
+				_ = part.Close()
+				cleanupStaged()
+				writeAPIError(w, http.StatusBadRequest, "INVALID_FILENAME", pathErr.Error())
+				return
+			}
+			nested = nested || strings.Contains(want, "/")
 			safeName, sanErr := security.SanitizeFilename(part.FileName())
 			if sanErr != nil {
 				_ = part.Close()
@@ -458,8 +543,8 @@ func (s *Server) handlePushTransfer(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
-			stagedPath = destPath
-			stagedRelPath = filepath.Base(destPath)
+			stagedPaths = append(stagedPaths, destPath)
+			staged = append(staged, transfer.BatchSource{SourceRelPath: filepath.Base(destPath), RelPath: want})
 
 		default:
 			_, drainErr := io.Copy(io.Discard, part)
@@ -472,7 +557,7 @@ func (s *Server) handlePushTransfer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if stagedRelPath == "" {
+	if len(staged) == 0 {
 		writeAPIError(w, http.StatusBadRequest, "MISSING_FILE", "multipart upload missing 'file' field")
 		return
 	}
@@ -482,7 +567,27 @@ func (s *Server) handlePushTransfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	job, err := s.backend.StartPush(r.Context(), peerID, peerAddr, stagedRelPath)
+	if len(staged) > 1 || nested {
+		job, info, err := s.backend.StartPushBatch(r.Context(), peerID, peerAddr, staged)
+		if err != nil {
+			cleanupStaged()
+			code := "PUSH_FAILED"
+			if errors.Is(err, transfer.ErrBatchInvalid) {
+				code = "BATCH_INVALID"
+			}
+			writeAPIError(w, http.StatusBadRequest, code, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusAccepted, protocol.TransferActionResponse{
+			TransferID: job.TransferID,
+			State:      job.State,
+			Job:        &job,
+			BatchInfo:  info,
+		})
+		return
+	}
+
+	job, err := s.backend.StartPush(r.Context(), peerID, peerAddr, staged[0].SourceRelPath)
 	if err != nil {
 		cleanupStaged()
 		writeAPIError(w, http.StatusBadRequest, "PUSH_FAILED", err.Error())
@@ -593,6 +698,13 @@ var errFormValueTooLong = errors.New("multipart form value too long")
 // readFormValue reads a small text field, rejecting values over maxFormValueBytes
 // instead of silently truncating them.
 func readFormValue(r io.Reader) (string, error) {
+	v, err := readRawFormValue(r)
+	return strings.TrimSpace(v), err
+}
+
+// readRawFormValue keeps surrounding spaces, so a path ending in one is refused
+// rather than quietly changed.
+func readRawFormValue(r io.Reader) (string, error) {
 	b, err := io.ReadAll(io.LimitReader(r, maxFormValueBytes+1))
 	if err != nil {
 		return "", err
@@ -600,7 +712,7 @@ func readFormValue(r io.Reader) (string, error) {
 	if len(b) > maxFormValueBytes {
 		return "", errFormValueTooLong
 	}
-	return strings.TrimSpace(string(b)), nil
+	return string(b), nil
 }
 
 func writeFormValueError(w http.ResponseWriter, err error) {

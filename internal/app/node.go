@@ -12,12 +12,15 @@ import (
 	"time"
 
 	"lanshare/internal/config"
+	"lanshare/internal/desktop"
 	"lanshare/internal/discovery"
 	"lanshare/internal/ipc"
 	"lanshare/internal/lifecycle"
 	"lanshare/internal/model"
+	"lanshare/internal/phone"
 	"lanshare/internal/progress"
 	"lanshare/internal/protocol"
+	"lanshare/internal/secure"
 	"lanshare/internal/storage"
 	"lanshare/internal/syncstate"
 	"lanshare/internal/transfer"
@@ -59,9 +62,14 @@ type NodeOptions struct {
 	MaxUploadBytes            int64
 	OnPeerDiscovered          func(rec syncstate.PeerRecord)
 	OnOffer                   func(model.IncomingOffer)
+	OnNode                    func(protocol.NodeResponse) // renamed, or ghost mode changed
 	OnProgress                func(model.ProgressEvent)
 	OnRetry                   func(transferID string, attempt int, delay time.Duration, reason string)
 	OnTransferDone            func(model.TransferJob, model.HistoryRecord)
+	OnPairing                 func(model.Pairing)
+	OnPhones                  func(model.PhoneState)
+	// Desktop opens, reveals and deletes files; nil means the real Windows shell.
+	Desktop desktop.Shell
 }
 
 // Node is the top-level LANShare orchestrator wired incrementally across subsystems.
@@ -74,9 +82,12 @@ type Node struct {
 	indexer *storage.SharedIndexer
 	history *storage.HistoryStore
 	broker  *progress.Broker
+	desktop desktop.Shell
 
 	mu          sync.Mutex
 	coord       *lifecycle.Coordinator
+	device      *secure.Identity
+	trust       *secure.Book
 	tcpListener net.Listener
 	tcpPort     int
 	udpPort     int
@@ -85,9 +96,21 @@ type Node struct {
 	stopHTTPFn  func(ctx context.Context) error
 	disc        *discovery.Service
 	supervisor  *transfer.Supervisor
+	phones      *phone.Gate
 	startedAt   time.Time
 	started     bool
 	stopped     bool
+	// cfg.Name, nameIsDefault and ghost change at run time and are guarded by mu.
+	nameIsDefault bool
+	ghost         bool
+
+	// settingsMu makes each change persist then apply in order, and keeps changes
+	// out while Start builds the services.
+	settingsMu sync.Mutex
+	saved      config.Settings
+
+	rtMu       sync.Mutex // runtime.json writers share one temp file
+	probeSlots chan struct{}
 }
 
 // NewNode constructs a Node for cfg without starting network listeners yet.
@@ -103,13 +126,22 @@ func NewNode(cfg config.Config, opts NodeOptions) (*Node, error) {
 		cfg.Dirs = dirs
 	}
 
-	peerID := opts.PeerID
-	if peerID == "" {
-		var err error
-		peerID, err = model.NewUUID()
-		if err != nil {
-			return nil, fmt.Errorf("generate node peer_id: %w", err)
-		}
+	saved, peerID, nameIsDefault, err := loadIdentity(&cfg, opts.PeerID)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := os.MkdirAll(cfg.Dirs.Root, 0o755); err != nil {
+		return nil, fmt.Errorf("create data dir: %w", err)
+	}
+	identity, err := secure.LoadOrCreate(cfg.Dirs.IdentityFile)
+	if err != nil {
+		return nil, err
+	}
+
+	trust, err := secure.OpenBook(cfg.Dirs.TrustedFile)
+	if err != nil {
+		return nil, err
 	}
 
 	logger := opts.Logger
@@ -122,15 +154,28 @@ func NewNode(cfg config.Config, opts NodeOptions) (*Node, error) {
 		return nil, fmt.Errorf("create send semaphore: %w", err)
 	}
 
+	shell := opts.Desktop
+	if shell == nil {
+		shell = desktop.Windows{}
+	}
+
 	return &Node{
+		desktop: shell,
 		cfg:     cfg,
 		opts:    opts,
 		peerID:  peerID,
+		device:  identity,
+		trust:   trust,
 		logger:  logger,
 		store:   store,
 		indexer: storage.NewSharedIndexer(cfg.Dirs.Shared),
 		history: storage.NewHistoryStore(cfg.Dirs.History),
 		broker:  progress.NewBroker(opts.ProgressConfig),
+
+		nameIsDefault: nameIsDefault,
+		ghost:         saved.Ghost,
+		saved:         saved,
+		probeSlots:    make(chan struct{}, maxConcurrentProbes),
 	}, nil
 }
 
@@ -138,7 +183,11 @@ func NewNode(cfg config.Config, opts NodeOptions) (*Node, error) {
 func (n *Node) PeerID() string { return n.peerID }
 
 // Config returns a copy of the node's resolved Config.
-func (n *Node) Config() config.Config { return n.cfg }
+func (n *Node) Config() config.Config {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.cfg
+}
 
 // Store returns the node's thread-safe syncstate.Store.
 func (n *Node) Store() *syncstate.Store { return n.store }
@@ -241,6 +290,9 @@ func (n *Node) Start(ctx context.Context) error {
 		ctx = context.Background()
 	}
 
+	n.settingsMu.Lock()
+	defer n.settingsMu.Unlock()
+
 	n.mu.Lock()
 	if n.started {
 		n.mu.Unlock()
@@ -259,8 +311,12 @@ func (n *Node) Start(ctx context.Context) error {
 			n.mu.Lock()
 			ws := n.webServer
 			stopHTTP := n.stopHTTPFn
+			phones := n.phones
 			n.mu.Unlock()
 			var errs []error
+			if phones != nil {
+				phones.Close()
+			}
 			if stopHTTP != nil {
 				if err := stopHTTP(sCtx); err != nil {
 					errs = append(errs, err)
@@ -315,6 +371,15 @@ func (n *Node) Start(ctx context.Context) error {
 	if err := n.cfg.Dirs.Ensure(); err != nil {
 		return err
 	}
+	if n.saved.PeerID == "" && n.opts.PeerID == "" {
+		next := n.saved
+		next.PeerID = n.peerID
+		if err := config.SaveSettings(n.cfg.Dirs.SettingsFile, next); err != nil {
+			_ = n.Stop()
+			return err
+		}
+		n.saved = next
+	}
 
 	runCtx := coord.Context()
 
@@ -341,6 +406,9 @@ func (n *Node) Start(ctx context.Context) error {
 	sup, err := transfer.NewSupervisor(transfer.SupervisorConfig{
 		PeerID:               n.peerID,
 		Name:                 n.cfg.Name,
+		Ghost:                n.ghost,
+		Identity:             n.device,
+		Trust:                n.trust,
 		TCPPort:              boundTCPAddr.Port,
 		Dirs:                 n.cfg.Dirs,
 		Store:                n.store,
@@ -366,7 +434,17 @@ func (n *Node) Start(ctx context.Context) error {
 		OnRetry: n.opts.OnRetry,
 		OnPeerNamed: func(rec syncstate.PeerRecord) {
 			n.logger.Info("peer named", "peer_id", rec.Peer.ID, "name", rec.Peer.Name, "addr", rec.Peer.Addr())
-			n.broker.PublishPeers(n.store.ModelPeersSnapshot())
+			n.publishPeers()
+		},
+		OnDevice: n.publishTrust,
+		OnPairing: func(p model.Pairing) {
+			if p.State == model.PairingPaired {
+				n.publishTrust()
+			}
+			n.broker.PublishPairing(p)
+			if n.opts.OnPairing != nil {
+				n.opts.OnPairing(p)
+			}
 		},
 		OnTransferDone: func(job model.TransferJob, rec model.HistoryRecord) {
 			n.broker.PublishTransferDone(job)
@@ -390,12 +468,14 @@ func (n *Node) Start(ctx context.Context) error {
 
 	n.mu.Lock()
 	n.supervisor = sup
+	n.phones = n.newPhoneGate(sup)
 	n.mu.Unlock()
 
 	// Wire discovery service into syncstate & progress.Broker with "peer discovered" slog output.
 	discSvc, err := discovery.NewService(discovery.Config{
 		PeerID:                    n.peerID,
 		Name:                      n.cfg.Name,
+		Ghost:                     n.ghost,
 		TCPPort:                   boundTCPAddr.Port,
 		DiscoveryPort:             n.cfg.DiscoveryPort,
 		ListenAddr:                n.opts.DiscoveryListenAddr,
@@ -416,16 +496,18 @@ func (n *Node) Start(ctx context.Context) error {
 				"addr", rec.Peer.Addr(),
 				"manual", rec.Peer.Manual,
 			)
-			n.broker.PublishPeers(n.store.ModelPeersSnapshot())
+			n.publishPeers()
 			if rec.Peer.Manual && rec.Peer.Name == rec.Peer.Addr() {
 				go n.probeManualPeer(runCtx, sup, rec.Peer.Addr())
+			} else {
+				go n.checkPairedPeer(runCtx, sup, rec)
 			}
 			if n.opts.OnPeerDiscovered != nil {
 				n.opts.OnPeerDiscovered(rec)
 			}
 		},
 		OnPeerExpired: func(rec syncstate.PeerRecord) {
-			n.broker.PublishPeers(n.store.ModelPeersSnapshot())
+			n.publishPeers()
 		},
 	}, n.store)
 	if err != nil {
@@ -490,6 +572,10 @@ const manualProbeAttempts = 8
 func (n *Node) probeManualPeer(ctx context.Context, sup *transfer.Supervisor, addr string) {
 	delay := time.Second
 	for attempt := 0; attempt < manualProbeAttempts; attempt++ {
+		// A probe sends our HELLO, so none are made while ghosted.
+		if n.NodeInfo().Ghost {
+			return
+		}
 		err := sup.ProbePeer(ctx, addr)
 		if err == nil {
 			return
@@ -600,6 +686,8 @@ func (n *Node) Stop() error {
 }
 
 func (n *Node) writeRuntimeFile() error {
+	n.rtMu.Lock()
+	defer n.rtMu.Unlock()
 	info := n.RuntimeInfo()
 	data, err := json.MarshalIndent(info, "", "  ")
 	if err != nil {

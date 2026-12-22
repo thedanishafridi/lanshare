@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net"
@@ -18,10 +19,12 @@ import (
 	"testing"
 	"time"
 
+	"lanshare/internal/config"
 	"lanshare/internal/model"
 	"lanshare/internal/progress"
 	"lanshare/internal/protocol"
 	"lanshare/internal/security"
+	"lanshare/internal/transfer"
 )
 
 type fakeBackend struct {
@@ -38,6 +41,79 @@ type fakeBackend struct {
 	lastPushFile string
 	pushErr      error
 	cancelledID  string
+	nodeUpdates  int
+
+	sharedDir   string
+	batchFiles  []transfer.BatchSource
+	actionErr   error
+	actionCalls []string
+}
+
+func (f *fakeBackend) action(call string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.actionCalls = append(f.actionCalls, call)
+	return f.actionErr
+}
+
+func (f *fakeBackend) StartPushBatch(_ context.Context, _, _ string, files []transfer.BatchSource) (model.TransferJob, model.BatchInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.batchFiles = files
+	info := model.BatchInfo{BatchID: "batch-1", BatchCount: len(files), BatchName: "trip"}
+	return model.TransferJob{TransferID: "batch-push-1", State: model.StateQueued, BatchInfo: info}, info, f.pushErr
+}
+
+func (f *fakeBackend) CancelBatch(id string) error { return f.action("cancel " + id) }
+func (f *fakeBackend) OpenReceived(_ context.Context, id string) error {
+	return f.action("open " + id)
+}
+func (f *fakeBackend) RevealReceived(_ context.Context, id string) error {
+	return f.action("reveal " + id)
+}
+func (f *fakeBackend) SharedDir() string { return f.sharedDir }
+func (f *fakeBackend) ListShared() ([]protocol.FileMeta, error) {
+	return security.ListSharedFiles(f.sharedDir)
+}
+func (f *fakeBackend) DeleteShared(rel string) (bool, error) { return true, f.action("delete " + rel) }
+func (f *fakeBackend) RevealShared() error                   { return f.action("reveal-shared") }
+
+func (f *fakeBackend) StartPairing(_ context.Context, id string) (model.Pairing, error) {
+	return model.Pairing{ID: "pair-1", Code: "012345", State: model.PairingCompare}, f.action("pair " + id)
+}
+func (f *fakeBackend) AnswerPairing(id string, match bool) error {
+	return f.action(fmt.Sprintf("answer %s %v", id, match))
+}
+func (f *fakeBackend) SetAutoAccept(fp string, on bool) error {
+	return f.action(fmt.Sprintf("auto %s %v", fp, on))
+}
+func (f *fakeBackend) RemoveTrusted(fp string) error { return f.action("untrust " + fp) }
+
+func (f *fakeBackend) InvitePhone() (model.PhoneState, error) {
+	return model.PhoneState{Phones: []model.Phone{}}, f.action("invite")
+}
+func (f *fakeBackend) EndPhoneInvite() { _ = f.action("end invite") }
+func (f *fakeBackend) AnswerPhone(id string, allow bool) error {
+	return f.action(fmt.Sprintf("phone %s %t", id, allow))
+}
+func (f *fakeBackend) DisconnectPhone(id string) error { return f.action("disconnect " + id) }
+
+func (f *fakeBackend) UpdateNode(name *string, ghost *bool) (protocol.NodeResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	resp := protocol.NodeResponse{Name: "Alice"}
+	if name != nil {
+		valid, err := config.ValidateName(*name)
+		if err != nil {
+			return protocol.NodeResponse{}, err
+		}
+		resp.Name = valid
+	}
+	if ghost != nil {
+		resp.Ghost = *ghost
+	}
+	f.nodeUpdates++
+	return resp, nil
 }
 
 func newFakeBackend(t *testing.T) *fakeBackend {
@@ -48,6 +124,7 @@ func newFakeBackend(t *testing.T) *fakeBackend {
 	}
 	return &fakeBackend{
 		outboxDir: outbox,
+		sharedDir: t.TempDir(),
 		broker:    progress.NewBroker(progress.Config{}),
 		peers: []model.Peer{
 			{ID: "peer-1", Name: "Bob", IP: "127.0.0.1", Port: 9100},

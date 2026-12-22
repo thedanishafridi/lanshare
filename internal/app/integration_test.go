@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -249,11 +248,7 @@ func TestUploadSemaphoreGatingAndConnectTimeoutRelease(t *testing.T) {
 
 	// 1. Send a raw PULL_REQ to Node B and intentionally NEVER connect to the redirected data port.
 	//    This holds Node B's sole upload semaphore permit until the passive worker's connect timeout fires!
-	rawConn, err := net.DialTimeout("tcp", addrB, 3*time.Second)
-	if err != nil {
-		t.Fatalf("dial Node B: %v", err)
-	}
-	defer rawConn.Close()
+	rawConn := dialAs(t, "ghost-client", addrB)
 	if _, err := transfer.ExchangeHello(ctx, rawConn, protocol.HelloMsg{
 		PeerID:  model.MustNewUUID(),
 		Name:    "Ghost-Client",

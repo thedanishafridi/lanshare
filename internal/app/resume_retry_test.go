@@ -196,6 +196,7 @@ func TestAutoAcceptOnMatchingResumedPushOffer(t *testing.T) {
 		Size:         int64(len(payload)),
 		ModTimeUnix:  fi.ModTime().Unix(),
 		BytesWritten: resumeOffset,
+		Peer:         nodeA.device.Fingerprint(),
 	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -296,10 +297,14 @@ func (s *faultInjectingPullServer) getAttempts() []protocol.PullReqMsg {
 	return cp
 }
 
-func (s *faultInjectingPullServer) handleControl(conn net.Conn) {
-	defer conn.Close()
+func (s *faultInjectingPullServer) handleControl(raw net.Conn) {
+	defer raw.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	conn, err := testDevice("fault-server").Server(ctx, raw, "")
+	if err != nil {
+		return
+	}
 
 	if _, err := transfer.ExchangeHello(ctx, conn, protocol.HelloMsg{
 		PeerID:  "fault-server",
@@ -350,11 +355,15 @@ func (s *faultInjectingPullServer) handleControl(conn net.Conn) {
 func (s *faultInjectingPullServer) serveData(ln net.Listener, req protocol.PullReqMsg, token string, attemptIdx int) {
 	defer ln.Close()
 	_ = ln.(*net.TCPListener).SetDeadline(time.Now().Add(5 * time.Second))
-	conn, err := ln.Accept()
+	raw, err := ln.Accept()
 	if err != nil {
 		return
 	}
-	defer conn.Close()
+	defer raw.Close()
+	conn, err := testDevice("fault-server").Server(context.Background(), raw, "")
+	if err != nil {
+		return
+	}
 
 	authFrame, err := protocol.ReadFrame(conn)
 	if err != nil || authFrame.Type != protocol.MsgTokenAuth {
