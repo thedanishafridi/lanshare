@@ -9,6 +9,8 @@ LANShare is a single Go binary. Run it on two machines on the same network (or t
 
 The course proposal targeted C++ on Linux. This build keeps every proposal objective and OS concept and maps each one to its Windows equivalent: `fork()` becomes a self-exec worker, `pipe()` becomes anonymous stdin/stdout pipes, `flock()` becomes `LockFileEx`, and `SIGCHLD` plus `waitpid()` become a `cmd.Wait()` reaper inside a Job Object. [docs/os-mapping.md](docs/os-mapping.md) has the full table.
 
+[linux/](linux/README.md) holds the C++ version from the proposal: a separate terminal program for Ubuntu that calls `fork()`, `pipe()`, `waitpid()` and the rest directly. The two versions don't talk to each other.
+
 ## How a transfer works
 
 1. **Discovery.** Every node broadcasts a beacon on UDP 9999. Add `--peer ip:port` when the network drops broadcasts.

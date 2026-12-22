@@ -13,7 +13,40 @@
 - Docs are written and `pwsh scripts/check.ps1` passes. 315 MB took 13.4 s with encryption on. Design: `D:/claude-work/tmp/lsplan/security-design.md`. Notes on what was built:
   - `internal/secure`: Ed25519 identity in `<data-dir>/identity.key`, TLS 1.3 both ways, fingerprint = SHA-256 of the public key. One dial helper in `internal/transfer`, handshake in `handleControlConn` after the ghost check, worker gets the key and the expected peer fingerprint over stdin, every later connection of a transfer must match its first fingerprint. `ProtocolVersion` goes to 2.
   - Pairing over the control connection: commit(nonceA), nonceB, reveal nonceA, 6-digit code from both fingerprints and nonces, both people confirm, then `trusted.json`. Auto-accept is on once paired, with a switch per device. Decided only by the connection's fingerprint.
-- Next: the user dictates the bee's micro-interaction. Invent none before that. Still open: a scan with a real phone.
+- Next: the Ubuntu terminal version, below. After it, the user dictates the bee's micro-interaction; invent none before that. Still open: a scan with a real phone.
+
+### Next job: Ubuntu terminal version (agreed 2026-12-22, nothing built yet)
+
+Why: the teacher may ask for it, and `docs/proposal.md` promises a Linux app with `fork()`, POSIX semaphores, Linux file locks, signals, `waitpid()` and a command-line interface.
+
+DECIDED 2026-12-22: build the C++17 version first, in `linux/`. The user may want the Go and C version (the plan below) after it, so keep that plan. Reason, from the submitted Word proposal: it names C++17, G++, Make, OpenSSL and Ubuntu, a terminal interface, and `fork()` children that handle clients directly, with `execve()` optional. Its flowchart shows the same: `poll()`, `accept()`, `fork()`, then LIST / GET / PUT in the child, `sem_wait()`, `flock()`, `fsync()`, `rename()`, and a pipe back to the parent. Encryption and cross-platform support are out of its scope. So `linux/` is a small separate terminal app that follows it literally, with the Go app shown as the extra. Python was considered and rejected: wrong language again, and it hides `sem_open()`.
+
+State: `linux/` is built and tested on Ubuntu 24.04 in Docker. `make test` passes, also with the address and undefined-behaviour sanitizers. Two containers on one Docker network found each other by broadcast and moved a 1.5 GB file and a 30 MB file with matching checksums; Ctrl+C and SIGTERM end it cleanly. The receiver writes to disk every 32 MB because leaving it all to the final `fsync()` took longer than the sender waited. Not tested: VMware, two physical computers, a real Wi-Fi. The user has no VMware; a teammate's laptop does, the demo runs there, and the user can ask them for a final check with `linux/README.md`. To test again here: start Docker Desktop (`E:\Docker\Docker`), then `docker start lanshare-test`; it has the compiler and mounts `linux/` at `/src`, read only.
+
+Later, maybe: the Go and C version. Decided with the user for it:
+- Go stays ("go is fine"). No Python version and no C++ rewrite. Linux is added beside Windows; the Windows app and its page keep working as they are.
+- One small C file (cgo, Linux only) makes the literal calls: `pipe()`, `fork()` then `exec()` at once, `waitpid()`, and the POSIX semaphore. The child must do nothing but async-signal-safe calls before `exec()`, because the Go parent has many threads.
+- Keep the menu plain, like a normal terminal program: printed text, type a number, press Enter. No full-screen interface, colours, animation or terminal UI library (user, 2026-12-22).
+- A numbered terminal menu that also works on Windows: send a file, browse a device's files, my shared files, pair a device, history, ghost mode, quit. It must also answer incoming offers and pairing requests, and show progress.
+- Ubuntu and Windows nodes must transfer both ways over the existing protocol.
+- Give the user a finished Linux binary, so the Ubuntu machine needs neither Go nor gcc.
+
+Windows-only code that needs a Linux twin (`GOOS=linux go build ./...` fails today):
+- `internal/ipc` (`supervisor_windows.go`, `job_windows.go`): fork and exec, SIGTERM then SIGKILL, and worker death with the parent (`PR_SET_PDEATHSIG` in place of the Job Object).
+- `internal/syncstate/semaphore.go`: named POSIX semaphore, with permits recovered after a crash.
+- `internal/storage/lock_windows.go`: Linux file locks.
+- `internal/secure` (`secure.go`, `trust.go`): the key file uses DPAPI on Windows; on Linux use a file only the owner can read (0600).
+- `internal/discovery/udp_windows.go`: socket options.
+- `internal/desktop`, `internal/tray`, `cmd/lanshare/desktop.go`: tray stays Windows-only; opening files needs `xdg-open` or a clear "not available".
+- Also import `x/sys/windows`: `cmd/lanshare/main.go`, `internal/app/trust.go`, `internal/app/web_files.go`, `internal/transfer/pairing.go`, `internal/transfer/peerconn.go`, `internal/web/files.go`, and some tests.
+
+Order: Linux twins until it builds, then the C file, then the menu, then tests, then docs (`README.md`, `docs/os-mapping.md`, `docs/architecture.md`, `AGENTS.md`, which says Windows-only).
+
+Done when: the tests pass on Windows and in an Ubuntu container; a Windows node and an Ubuntu node send a file each way with matching hashes; `strace` in the container shows the real calls; killing a worker resumes the transfer and leaves no zombie. Docker Desktop is installed but was stopped, and there is no Ubuntu in WSL. C: is nearly full, so check where Docker keeps its images before pulling one.
+
+The user will run Ubuntu in VMware. Bridged networking gives the VM its own address on the LAN; with NAT, other PCs can't find or reach it on their own. University Wi-Fi may block device-to-device traffic, so test in the room and keep a phone hotspot ready.
+
+Leftover: `backup-before-rebase` is fully contained in master. The safety hook blocked deleting it, so the user has to run `git branch -D backup-before-rebase`.
 - User's demo: 127.0.0.1:8080 and 8081, data in `D:/claude-work/tmp/lsdemo2`; restart it on each new build. Test pair: `node D:/claude-work/tmp/lsnew/run.mjs <exe>` on 8281 and 8282.
 
 ## State (2026-12-18)
@@ -24,7 +57,7 @@
 ## Standing rules from the user
 
 - Do not stop midway or hand off to a fresh session; finish the work in the session it started in. Usage limit is not a reason to pause (user, 2026-12-18).
-- Never port the backend to Linux or C++; it stays Go on Windows (user, 2026-12-18). Drop the "Linux backend" idea from all plans and docs suggestions.
+- Changed 2026-12-22: Linux support in Go, with one small C file, is now wanted beside Windows. Still no C++ rewrite. This replaces: never port the backend to Linux or C++; it stays Go on Windows (user, 2026-12-18). Drop the "Linux backend" idea from all plans and docs suggestions.
 - UI must follow px-ux-craft and be modelled on the best-designed apps in this domain (LocalSend, PairDrop, Syncthing and similar), researched on the web.
 - UI intake was not answered (user asleep). Calls made: dark default plus light via prefers-color-scheme, calm blue accent, Inter + JetBrains Mono, Lucide icons, all vendored offline.
 

@@ -2,6 +2,8 @@
 
 Windows-only Go 1.26+ course project: a LAN file-sharing node whose transfers run in child `--worker` processes. Read `README.md`, then `docs/development.md` for conventions.
 
+`linux/` is a separate C++17 terminal program for Ubuntu that shares no code or protocol with the Go app. Its checks: `make test` in that folder, on Ubuntu.
+
 ## Commands
 
 - Build: `go build -o lanshare.exe ./cmd/lanshare`
