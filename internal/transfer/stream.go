@@ -26,8 +26,10 @@ const (
 	DefaultIODeadline = 30 * time.Second
 	// partMetaFlushBytes and partMetaFlushInterval bound how often ReceiveFile fsyncs .meta.json
 	// mid-stream; exact progress is always flushed on clean/error exit and before verification.
-	partMetaFlushBytes    int64 = 1 << 20
-	partMetaFlushInterval       = 250 * time.Millisecond
+	// One flush costs tens of milliseconds on a hard disk, so a flush per MiB capped the whole
+	// transfer near 10 MB/s. A killed worker loses at most this much progress.
+	partMetaFlushBytes    int64 = 64 << 20
+	partMetaFlushInterval       = time.Second
 )
 
 var (
