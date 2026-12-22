@@ -11,7 +11,8 @@ import (
 
 const (
 	// ProtocolVersion is the current wire protocol version for UDP beacons and TCP frames.
-	ProtocolVersion uint8 = 1
+	// Version 2 carries every TCP frame inside TLS 1.3.
+	ProtocolVersion uint8 = 2
 
 	// MaxBeaconSize bounds UDP discovery datagram payloads.
 	MaxBeaconSize = 4096

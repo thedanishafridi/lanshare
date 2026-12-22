@@ -24,6 +24,12 @@ const (
 	RouteTransferCancel = "/api/transfers/{id}/cancel"
 	RouteHistory        = "/api/history"
 	RouteEvents         = "/api/events"
+	RouteNode           = "/api/node"
+	RouteBatchCancel    = "/api/transfers/batch/{batch_id}/cancel"
+	RouteHistoryOpen    = "/api/history/{transfer_id}/open"
+	RouteHistoryReveal  = "/api/history/{transfer_id}/reveal"
+	RouteShared         = "/api/shared"
+	RouteSharedReveal   = "/api/shared/reveal"
 )
 
 // Multipart form field names for POST /api/transfers/push.
@@ -31,7 +37,48 @@ const (
 	MultipartFieldFile     = "file"
 	MultipartFieldPeerID   = "peer_id"
 	MultipartFieldPeerAddr = "peer_addr"
+	// MultipartFieldPath precedes a "file" part and gives its forward-slash
+	// relative path, which browsers strip from multipart filenames.
+	MultipartFieldPath = "path"
 )
+
+// BatchActionResponse is returned by POST /api/transfers/batch/{batch_id}/cancel.
+type BatchActionResponse struct {
+	BatchID string `json:"batch_id"`
+	State   string `json:"state"`
+}
+
+// HistoryFileResponse is returned by the history open and reveal routes.
+type HistoryFileResponse struct {
+	TransferID string `json:"transfer_id"`
+	Status     string `json:"status"`
+}
+
+// SharedResponse is returned by GET /api/shared and carried in SSE "shared" events.
+type SharedResponse struct {
+	Files []FileMeta `json:"files"`
+}
+
+// SharedAddResponse is returned by POST /api/shared.
+type SharedAddResponse struct {
+	Added []FileMeta `json:"added"`
+}
+
+// SharedDeleteRequest is the body of DELETE /api/shared.
+type SharedDeleteRequest struct {
+	RelPath string `json:"rel_path"`
+}
+
+// SharedDeleteResponse reports a removal; Permanent means no Recycle Bin copy.
+type SharedDeleteResponse struct {
+	RelPath   string `json:"rel_path"`
+	Permanent bool   `json:"permanent"`
+}
+
+// StatusResponse acknowledges an action that returns no data.
+type StatusResponse struct {
+	Status string `json:"status"`
+}
 
 // SSEEventType identifies the Server-Sent Events emitted on GET /api/events.
 type SSEEventType string
@@ -43,6 +90,11 @@ const (
 	SSEProgress     SSEEventType = "progress"
 	SSETransferDone SSEEventType = "transfer_done"
 	SSEHistory      SSEEventType = "history"
+	SSENode         SSEEventType = "node"
+	SSEShared       SSEEventType = "shared"
+	SSEPairing      SSEEventType = "pairing"
+	SSETrusted      SSEEventType = "trusted"
+	SSEPhones       SSEEventType = "phones"
 )
 
 // AllSSEEventTypes lists every supported SSE event type.
@@ -53,12 +105,18 @@ var AllSSEEventTypes = []SSEEventType{
 	SSEProgress,
 	SSETransferDone,
 	SSEHistory,
+	SSENode,
+	SSEShared,
+	SSEPairing,
+	SSETrusted,
+	SSEPhones,
 }
 
 // Valid reports whether t is a known SSEEventType.
 func (t SSEEventType) Valid() bool {
 	switch t {
-	case SSESnapshot, SSEPeers, SSEOffer, SSEProgress, SSETransferDone, SSEHistory:
+	case SSESnapshot, SSEPeers, SSEOffer, SSEProgress, SSETransferDone, SSEHistory, SSENode, SSEShared,
+		SSEPairing, SSETrusted, SSEPhones:
 		return true
 	default:
 		return false
@@ -78,6 +136,49 @@ type StateResponse struct {
 	Offers        []model.IncomingOffer `json:"offers"`
 	Transfers     []model.TransferJob   `json:"transfers"`
 	History       []model.HistoryRecord `json:"history"`
+	NameIsDefault bool                  `json:"name_is_default"`
+	Ghost         bool                  `json:"ghost"`
+	Trusted       []model.TrustedDevice `json:"trusted"`
+	Pairing       *model.Pairing        `json:"pairing,omitempty"`
+	Phones        model.PhoneState      `json:"phones"`
+}
+
+// PhoneAnswerRequest is the body of POST /api/phones/{id}.
+type PhoneAnswerRequest struct {
+	Allow bool `json:"allow"`
+}
+
+// PairRequest is the JSON request body for POST /api/pairings.
+type PairRequest struct {
+	PeerID string `json:"peer_id"`
+}
+
+// PairAnswerRequest is the JSON request body for POST /api/pairings/{id}.
+type PairAnswerRequest struct {
+	Match bool `json:"match"`
+}
+
+// TrustedUpdateRequest is the JSON request body for POST /api/trusted/{fingerprint}.
+type TrustedUpdateRequest struct {
+	AutoAccept *bool `json:"auto_accept"`
+}
+
+// TrustedResponse lists the paired devices; it is also carried in SSE "trusted" events.
+type TrustedResponse struct {
+	Devices []model.TrustedDevice `json:"devices"`
+}
+
+// NodeUpdateRequest is the JSON request body for POST /api/node. A nil field is left unchanged.
+type NodeUpdateRequest struct {
+	Name  *string `json:"name,omitempty"`
+	Ghost *bool   `json:"ghost,omitempty"`
+}
+
+// NodeResponse is returned by POST /api/node and carried in SSE "node" events.
+type NodeResponse struct {
+	Name          string `json:"name"`
+	NameIsDefault bool   `json:"name_is_default"`
+	Ghost         bool   `json:"ghost"`
 }
 
 // PeersResponse is returned by GET /api/peers and carried in SSE "peers" events.
@@ -122,6 +223,7 @@ type TransferActionResponse struct {
 	TransferID string              `json:"transfer_id"`
 	State      model.TransferState `json:"state"`
 	Job        *model.TransferJob  `json:"job,omitempty"`
+	model.BatchInfo
 }
 
 // HistoryResponse is returned by GET /api/history.

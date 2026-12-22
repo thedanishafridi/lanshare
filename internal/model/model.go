@@ -54,6 +54,10 @@ type Peer struct {
 	Port     int       `json:"port"`
 	LastSeen time.Time `json:"last_seen"`
 	Manual   bool      `json:"manual"`
+	// Fingerprint is the key of the paired device proved at this address, or "".
+	Fingerprint string `json:"fingerprint,omitempty"`
+	// NameBorrowed marks a device that uses a paired device's name without its key.
+	NameBorrowed bool `json:"name_borrowed,omitempty"`
 }
 
 // Addr returns the host:port TCP control address of the peer.
@@ -92,6 +96,13 @@ type IncomingOffer struct {
 	CreatedAt  time.Time   `json:"created_at"`
 	ExpiresAt  time.Time   `json:"expires_at"`
 	Status     OfferStatus `json:"status"`
+	// Trusted means the sender proved the key of a paired device. NameBorrowed means it
+	// uses a paired device's name without that key.
+	Trusted      bool `json:"trusted,omitempty"`
+	NameBorrowed bool `json:"name_borrowed,omitempty"`
+	BatchInfo
+	// BatchFiles lists at most 100 manifest entries; BatchCount is the total.
+	BatchFiles []BatchFile `json:"batch_files,omitempty"`
 }
 
 // NewIncomingOffer constructs a pending IncomingOffer with ExpiresAt = now + ttl
@@ -166,6 +177,7 @@ type TransferJob struct {
 	CreatedAt        time.Time         `json:"created_at"`
 	UpdatedAt        time.Time         `json:"updated_at"`
 	CompletedAt      *time.Time        `json:"completed_at,omitempty"`
+	BatchInfo
 }
 
 // NewTransferJob creates a new TransferJob in StateQueued with a stable TransferID.
@@ -288,6 +300,23 @@ func (j TransferJob) ProgressPercent() float64 {
 	return pct
 }
 
+// BatchInfo tags a record that belongs to a multi-file send. All fields are zero
+// (and omitted from JSON) for a single-file transfer. BatchIndex is 1-based.
+type BatchInfo struct {
+	BatchID    string `json:"batch_id,omitempty"`
+	BatchIndex int    `json:"batch_index,omitempty"`
+	BatchCount int    `json:"batch_count,omitempty"`
+	BatchName  string `json:"batch_name,omitempty"`
+	BatchBytes int64  `json:"batch_bytes,omitempty"`
+}
+
+// BatchFile is one manifest entry shown with a batch offer. Name is the path
+// inside the batch, with forward slashes.
+type BatchFile struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+}
+
 // ToHistoryRecord converts a TransferJob snapshot into a persistent HistoryRecord.
 func (j TransferJob) ToHistoryRecord() HistoryRecord {
 	finished := j.UpdatedAt
@@ -311,6 +340,8 @@ func (j TransferJob) ToHistoryRecord() HistoryRecord {
 		Error:            j.Error,
 		StartedAt:        j.CreatedAt,
 		FinishedAt:       finished,
+		FilePath:         j.FilePath,
+		BatchInfo:        j.BatchInfo,
 	}
 }
 
@@ -327,6 +358,7 @@ type ProgressEvent struct {
 	Verified         bool          `json:"verified,omitempty"`
 	Error            string        `json:"error,omitempty"`
 	Timestamp        time.Time     `json:"timestamp"`
+	BatchInfo
 }
 
 // HistoryRecord is a single persisted line written to history/history.jsonl.
@@ -347,4 +379,7 @@ type HistoryRecord struct {
 	Error            string            `json:"error,omitempty"`
 	StartedAt        time.Time         `json:"started_at"`
 	FinishedAt       time.Time         `json:"finished_at"`
+	// FilePath is where a received file was saved, relative to downloads.
+	FilePath string `json:"file_path,omitempty"`
+	BatchInfo
 }

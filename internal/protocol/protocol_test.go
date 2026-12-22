@@ -44,12 +44,12 @@ func TestDiscoveryBeaconRoundTripAndValidation(t *testing.T) {
 	}{
 		{"empty", nil},
 		{"malformed_json", []byte(`{"peer_id": "abc"`)},
-		{"unknown_http_port_field", []byte(`{"peer_id":"p1","name":"n","tcp_port":9000,"http_port":8080,"version":1,"timestamp_unix":100}`)},
+		{"unknown_http_port_field", []byte(`{"peer_id":"p1","name":"n","tcp_port":9000,"http_port":8080,"version":2,"timestamp_unix":100}`)},
 		{"trailing_garbage", append(raw, []byte(" {}")...)},
-		{"wrong_version", []byte(`{"peer_id":"p1","name":"n","tcp_port":9000,"version":2,"timestamp_unix":100}`)},
-		{"bad_port_zero", []byte(`{"peer_id":"p1","name":"n","tcp_port":0,"version":1,"timestamp_unix":100}`)},
-		{"missing_name", []byte(`{"peer_id":"p1","name":"","tcp_port":9000,"version":1,"timestamp_unix":100}`)},
-		{"zero_timestamp", []byte(`{"peer_id":"p1","name":"n","tcp_port":9000,"version":1,"timestamp_unix":0}`)},
+		{"unencrypted_version_1", []byte(`{"peer_id":"p1","name":"n","tcp_port":9000,"version":1,"timestamp_unix":100}`)},
+		{"bad_port_zero", []byte(`{"peer_id":"p1","name":"n","tcp_port":0,"version":2,"timestamp_unix":100}`)},
+		{"missing_name", []byte(`{"peer_id":"p1","name":"","tcp_port":9000,"version":2,"timestamp_unix":100}`)},
+		{"zero_timestamp", []byte(`{"peer_id":"p1","name":"n","tcp_port":9000,"version":2,"timestamp_unix":0}`)},
 	}
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -121,6 +121,9 @@ func TestTCPFramesAllMessageTypesRoundTrip(t *testing.T) {
 	}
 	if err := WriteJSONFrame(&buf, MsgErr, ErrMsg{TransferID: tid, Code: "HASH_MISMATCH", Message: "checksum mismatch"}); err != nil {
 		t.Fatalf("write ERR: %v", err)
+	}
+	if err := WriteJSONFrame(&buf, MsgPair, PairMsg{Step: PairCommit, Value: "ab"}); err != nil {
+		t.Fatalf("write PAIR: %v", err)
 	}
 
 	seen := make(map[MsgType]bool, len(AllMsgTypes))
@@ -199,6 +202,11 @@ func TestTCPFramesAllMessageTypesRoundTrip(t *testing.T) {
 			var m ErrMsg
 			if err := DecodeJSONPayload(frame, &m); err != nil || m.Code != "HASH_MISMATCH" {
 				t.Fatalf("ERR decode mismatch: %+v, err=%v", m, err)
+			}
+		case MsgPair:
+			var m PairMsg
+			if err := DecodeJSONPayload(frame, &m); err != nil || m.Step != PairCommit || m.Value != "ab" {
+				t.Fatalf("PAIR decode mismatch: %+v, err=%v", m, err)
 			}
 		}
 	}
@@ -387,7 +395,7 @@ func TestHTTPAndSSEContractsRoundTrip(t *testing.T) {
 		},
 	}
 
-	// Verify all 6 SSE event types round-trip cleanly.
+	// Verify every SSE event type round-trips cleanly.
 	payloads := map[SSEEventType]any{
 		SSESnapshot:     state,
 		SSEPeers:        PeersResponse{Peers: state.Peers},
@@ -395,6 +403,11 @@ func TestHTTPAndSSEContractsRoundTrip(t *testing.T) {
 		SSEProgress:     model.ProgressEvent{TransferID: "t1", WorkerPID: 2020, BytesTransferred: 21, TotalBytes: 42, Timestamp: now},
 		SSETransferDone: TransferActionResponse{TransferID: "t1", State: model.StateCompleted},
 		SSEHistory:      HistoryResponse{Records: []model.HistoryRecord{{TransferID: "t1", State: model.StateCompleted, WorkerPID: 2020}}},
+		SSENode:         NodeResponse{Name: "Lab PC", NameIsDefault: false, Ghost: true},
+		SSEShared:       SharedResponse{Files: []FileMeta{{Name: "a.bin", RelPath: "a.bin", Size: 42}}},
+		SSEPairing:      model.Pairing{ID: "pair-1", Code: "012345", State: model.PairingCompare, ExpiresAt: now},
+		SSEPhones:       model.PhoneState{Phones: []model.Phone{{ID: "p1", Name: "iPhone", ConnectedAt: now}}},
+		SSETrusted:      TrustedResponse{Devices: []model.TrustedDevice{{Name: "Node-B", AutoAccept: true, PairedAt: now}}},
 	}
 
 	if len(AllSSEEventTypes) != len(payloads) {

@@ -62,12 +62,31 @@ type PushOfferMsg struct {
 	SenderName string   `json:"sender_name"`
 	File       FileMeta `json:"file"`
 	TTLSeconds int      `json:"ttl_seconds,omitempty"`
+	// Batch is set on every offer that belongs to a multi-file send.
+	Batch *BatchOffer `json:"batch,omitempty"`
+}
+
+// BatchFile is one entry of a batch manifest. RelPath uses forward slashes.
+type BatchFile struct {
+	RelPath string `json:"rel_path"`
+	Size    int64  `json:"size"`
+}
+
+// BatchOffer describes a multi-file send. The first offer carries Files (the manifest);
+// every later one carries the Token the receiver returned in ACCEPT. Cancel withdraws it.
+type BatchOffer struct {
+	ID         string      `json:"batch_id"`
+	Files      []BatchFile `json:"files,omitempty"`
+	TotalBytes int64       `json:"total_bytes,omitempty"`
+	Token      string      `json:"token,omitempty"`
+	Cancel     bool        `json:"cancel,omitempty"`
 }
 
 // AcceptMsg accepts a PUSH_OFFER. Offset is chosen by the receiver (which owns .part).
 type AcceptMsg struct {
 	TransferID string `json:"transfer_id"`
 	Offset     int64  `json:"offset"`
+	BatchToken string `json:"batch_token,omitempty"`
 }
 
 // RejectMsg declines or expires a PUSH_OFFER.
@@ -84,6 +103,25 @@ type RedirectMsg struct {
 	Token      string   `json:"token"`
 	Offset     int64    `json:"offset,omitempty"`
 	File       FileMeta `json:"file,omitempty"`
+}
+
+// PairStep is one move of the pairing exchange, in order: commit, nonce, reveal, then a
+// confirm from each side. Busy and cancel end it.
+type PairStep string
+
+const (
+	PairCommit  PairStep = "commit"
+	PairNonce   PairStep = "nonce"
+	PairReveal  PairStep = "reveal"
+	PairConfirm PairStep = "confirm"
+	PairCancel  PairStep = "cancel"
+	PairBusy    PairStep = "busy"
+)
+
+// PairMsg carries one pairing step on the control connection.
+type PairMsg struct {
+	Step  PairStep `json:"step"`
+	Value string   `json:"value,omitempty"`
 }
 
 // TokenAuthMsg is the first frame sent by the active worker on the redirected data port.

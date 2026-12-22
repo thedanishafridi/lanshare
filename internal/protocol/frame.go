@@ -55,6 +55,7 @@ const (
 	MsgHashReport MsgType = 11
 	MsgAck        MsgType = 12
 	MsgErr        MsgType = 13
+	MsgPair       MsgType = 14
 )
 
 var msgTypeNames = map[MsgType]string{
@@ -71,6 +72,7 @@ var msgTypeNames = map[MsgType]string{
 	MsgHashReport: "HASH_REPORT",
 	MsgAck:        "ACK",
 	MsgErr:        "ERR",
+	MsgPair:       "PAIR",
 }
 
 // AllMsgTypes lists every valid TCP wire MsgType.
@@ -88,6 +90,7 @@ var AllMsgTypes = []MsgType{
 	MsgHashReport,
 	MsgAck,
 	MsgErr,
+	MsgPair,
 }
 
 // Valid reports whether t is a recognized MsgType.

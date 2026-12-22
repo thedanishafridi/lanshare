@@ -397,6 +397,31 @@ func (b *Broker) PublishHistory(records []model.HistoryRecord) {
 	b.publish(protocol.SSEHistory, "", false, protocol.HistoryResponse{Records: records})
 }
 
+// PublishNode fans out this node's name and ghost mode after a change.
+func (b *Broker) PublishNode(node protocol.NodeResponse) {
+	b.publish(protocol.SSENode, "", false, node)
+}
+
+// PublishPairing fans out one step of a pairing.
+func (b *Broker) PublishPairing(p model.Pairing) {
+	b.publish(protocol.SSEPairing, "", false, p)
+}
+
+// PublishTrusted fans out the paired devices after a change.
+func (b *Broker) PublishTrusted(devices []model.TrustedDevice) {
+	b.publish(protocol.SSETrusted, "", false, protocol.TrustedResponse{Devices: devices})
+}
+
+// PublishPhones fans out the invite, the asking phone and the connected ones after a change.
+func (b *Broker) PublishPhones(st model.PhoneState) {
+	b.publish(protocol.SSEPhones, "", false, st)
+}
+
+// PublishShared fans out this node's shared file list after a change.
+func (b *Broker) PublishShared(files []protocol.FileMeta) {
+	b.publish(protocol.SSEShared, "", false, protocol.SharedResponse{Files: files})
+}
+
 func (b *Broker) publish(evType protocol.SSEEventType, transferID string, terminal bool, payload any) {
 	raw, err := json.Marshal(payload)
 	if err != nil {

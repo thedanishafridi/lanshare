@@ -59,6 +59,12 @@ type ParentCommand struct {
 	DataDir          string          `json:"data_dir,omitempty"`
 	ConnectTimeoutMS int             `json:"connect_timeout_ms,omitempty"`
 	ChunkSize        int             `json:"chunk_size,omitempty"`
+	// DestRelPath places a received file in a subfolder of downloads (batch sends).
+	DestRelPath string `json:"dest_rel_path,omitempty"`
+	// Identity is this device's private key. It travels only on the worker's stdin pipe.
+	Identity string `json:"identity,omitempty"`
+	// PeerFingerprint is the only device the data connection may be with.
+	PeerFingerprint string `json:"peer_fingerprint,omitempty"`
 }
 
 // Validate checks required fields for ParentCommand based on Type.
@@ -119,6 +125,8 @@ type WorkerEvent struct {
 	ETASeconds float64         `json:"eta_seconds,omitempty"`
 	SHA256     string          `json:"sha256,omitempty"`
 	Error      string          `json:"error,omitempty"`
+	// FinalRelPath is where a receive worker committed the file, relative to downloads.
+	FinalRelPath string `json:"final_rel_path,omitempty"`
 }
 
 // Validate checks required fields for WorkerEvent based on Type.
