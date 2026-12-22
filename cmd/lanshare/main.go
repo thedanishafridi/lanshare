@@ -1,3 +1,5 @@
+//go:build windows
+
 package main
 
 import (
@@ -10,6 +12,7 @@ import (
 	"lanshare/internal/app"
 	"lanshare/internal/config"
 	"lanshare/internal/lifecycle"
+	"lanshare/internal/tray"
 	"lanshare/internal/worker"
 )
 
@@ -42,14 +45,24 @@ func main() {
 		DisableInterfaceBroadcast: os.Getenv("LANSHARE_DISABLE_IFACE_BROADCAST") == "1",
 	}
 
+	sigCtx, stopSignals := lifecycle.WatchSignals(context.Background())
+	defer stopSignals()
+
+	// A double-click passes no flags and gets a console of its own.
+	if cfg.Tray || (len(os.Args) == 1 && tray.OwnConsole()) {
+		if err := runDesktop(sigCtx, cfg, opts); err != nil {
+			logger.Error("lanshare stopped", "err", err)
+			tray.Alert(err.Error())
+			os.Exit(1)
+		}
+		return
+	}
+
 	node, err := app.NewNode(cfg, opts)
 	if err != nil {
 		logger.Error("failed to create lanshare node", "err", err)
 		os.Exit(1)
 	}
-
-	sigCtx, stopSignals := lifecycle.WatchSignals(context.Background())
-	defer stopSignals()
 
 	if err := node.Start(sigCtx); err != nil {
 		logger.Error("failed to start lanshare node", "err", err)
@@ -58,7 +71,7 @@ func main() {
 
 	logger.Info("lanshare ready",
 		"peer_id", node.PeerID(),
-		"name", cfg.Name,
+		"name", node.Config().Name,
 		"tcp_port", node.TCPPort(),
 		"udp_port", node.UDPPort(),
 		"ui_url", "http://"+node.UIAddr(),
