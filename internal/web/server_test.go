@@ -279,7 +279,7 @@ func TestWebStaticAssetsOfflineAndSecurityHeaders(t *testing.T) {
 	h := srv.Handler()
 
 	// 1. Embedded static UI assets serve 200 OK with zero external CDNs or fonts.
-	for _, path := range []string{"/", "/styles.css", "/app.js"} {
+	for _, path := range []string{"/", "/styles.css", "/bee.js", "/app.js"} {
 		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080"+path, nil)
 		req.Host = "127.0.0.1:8080"
 		rec := httptest.NewRecorder()

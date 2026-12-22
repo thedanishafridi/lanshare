@@ -297,9 +297,41 @@ input {
   display: block;
   width: 36px;
   height: 36px;
-  margin: -4px 0 -4px -3px;
-  flex: none;
   overflow: visible;
+}
+
+/* Pressing the bee lets it fly (bee.js). The hit area is 44px; the bee's own box is 36px. */
+.bee-btn {
+  position: relative;
+  flex: none;
+  margin: -4px 0 -4px -3px;
+  border-radius: 12px;
+}
+
+.bee-btn::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+.bee-btn:active .bee {
+  transform: scale(0.92);
+}
+
+.bee-btn .bee {
+  transition: transform 160ms var(--ease-out);
+}
+
+/* The flying bee and its shadow, above everything and never in the way of a click. */
+.bee-air {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 65;
+  width: 132px;
+  height: 132px;
+  pointer-events: none;
+  will-change: transform;
 }
 
 .bee .w1 {

@@ -1084,6 +1084,7 @@
     const lower = [...root.querySelectorAll('.w2')];
     const arcs = [...root.querySelectorAll('.arc')];
     const head = root.querySelector('.head');
+    const flight = window.createBeeFlight({ button: $('#bee-btn'), svg: root, calm });
     const seen = new Map(); // transfer id -> 'going' or 'done'
     let round = new Set(); // sends since the bee was last idle, so a batch fills once
     let signal = [];
@@ -1133,6 +1134,7 @@
     }
 
     function leave() {
+      flight.recall(); // the bee shows the send's progress, so it comes home for one
       if (calm.matches || busy(gone)) return;
       const page = pages[0];
       const copy = page.cloneNode(true);

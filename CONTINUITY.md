@@ -13,7 +13,7 @@
 - Docs are written and `pwsh scripts/check.ps1` passes. 315 MB took 13.4 s with encryption on. Design: `D:/claude-work/tmp/lsplan/security-design.md`. Notes on what was built:
   - `internal/secure`: Ed25519 identity in `<data-dir>/identity.key`, TLS 1.3 both ways, fingerprint = SHA-256 of the public key. One dial helper in `internal/transfer`, handshake in `handleControlConn` after the ghost check, worker gets the key and the expected peer fingerprint over stdin, every later connection of a transfer must match its first fingerprint. `ProtocolVersion` goes to 2.
   - Pairing over the control connection: commit(nonceA), nonceB, reveal nonceA, 6-digit code from both fingerprints and nonces, both people confirm, then `trusted.json`. Auto-accept is on once paired, with a switch per device. Decided only by the connection's fingerprint.
-- Next: the Ubuntu terminal version, below. After it, the user dictates the bee's micro-interaction; invent none before that. Still open: a scan with a real phone.
+- The Ubuntu terminal version is built (`linux/`). The bee flight the user asked for on 2026-12-22 is built in `internal/web/static/bee.js`: pressing the logo's bee sends it round the page with its shadow; the user approved it ("Lovely well done"). Still open: a scan with a real phone.
 
 ### Next job: Ubuntu terminal version (agreed 2026-12-22, nothing built yet)
 

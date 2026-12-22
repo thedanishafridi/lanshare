@@ -80,6 +80,7 @@
       <span class="mark">
         <!-- LANShare mark: a bee whose wings are file pages and whose body is the wireless symbol.
              Knockouts are drawn in --bg, the surface behind the mark. -->
+        <button id="bee-btn" class="bee-btn" type="button" aria-label="Let the bee fly">
         <svg id="bee" class="bee" viewBox="0 0 120 120" aria-hidden="true">
           <g class="w2"><g transform="translate(67 52) rotate(104)"><path d="M4 0C-2 -12 -3 -27 4 -34C11 -39 20 -32 19 -21C18 -11 13 -4 9 0Z" fill="var(--ink)"/></g></g>
           <g class="w1"><g transform="translate(62 43.5) rotate(50)"><path d="M9.6 0C3.36 -14.1 0 -25.85 0 -44Q0 -47 3 -47H18L32 -33V-25.85C32 -14.1 26.24 -5.64 22.4 0Q16 3 9.6 0Z" fill="var(--bg)" stroke="var(--bg)" stroke-width="8.8" stroke-linejoin="round"/><path d="M9.6 0C3.36 -14.1 0 -25.85 0 -44Q0 -47 3 -47H18L32 -33V-25.85C32 -14.1 26.24 -5.64 22.4 0Q16 3 9.6 0Z" fill="var(--ink)" stroke="var(--ink)" stroke-width="1.6" stroke-linejoin="round"/><path d="M17.4 -49V-32.4H34" fill="none" stroke="var(--bg)" stroke-width="3.2" stroke-linejoin="round"/><path d="M7 -25.85H24M9.5 -15.98H18" fill="none" stroke="var(--bg)" stroke-width="3.84" stroke-linecap="round"/></g></g>
@@ -93,6 +94,7 @@
           <g class="head"><path d="M56.5 27C55.5 19.5 51 14.5 44.5 13.5M63.5 27C64.5 19.5 69 14.5 75.5 13.5" fill="none" stroke="var(--ink)" stroke-width="3.6" stroke-linecap="round"/><circle cx="60" cy="33.5" r="8.6" fill="var(--ink)" stroke="var(--bg)" stroke-width="5" paint-order="stroke"/></g>
           <ellipse cx="60" cy="50.5" rx="10.5" ry="8.8" fill="var(--ink)" stroke="var(--bg)" stroke-width="6" paint-order="stroke"/>
         </svg>
+        </button>
         <span class="mark-word">LANShare</span>
       </span>
       <div class="top-actions">
@@ -400,6 +402,7 @@
 
   <input id="file-input" type="file" multiple hidden>
   <input id="folder-input" type="file" webkitdirectory hidden>
+  <script src="/bee.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

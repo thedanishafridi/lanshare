@@ -197,6 +197,7 @@ Dependencies flow strictly downward (no circular imports):
     │   └── static/
     │       ├── index.html        # Offline vanilla HTML dashboard + native <dialog> incoming offer modal
     │       ├── styles.css        # Zero-dependency dark LAN dashboard CSS + dialog:modal/::backdrop scroll containment
+    │       ├── bee.js            # The logo's flight: press the bee and it tours the page (canvas, runs only while flying)
     │       └── app.js            # Vanilla JS client: peer cards, drag-and-drop push, file browser, live transfers, offer TTL modal, history, SSE auto-reconnect
     └── app/
         ├── node.go               # Node.Start(ctx)/Stop() wiring config, syncstate, discovery, storage, transfer.Supervisor, progress.Broker, lifecycle.Coordinator, web.Server & runtime.json
@@ -503,7 +504,7 @@ Limits: 1 to 1000 files, each within the single-file size limit, and a manifest 
 Bound to `--ui-addr` (default `127.0.0.1:8080`), serving embedded/static vanilla HTML, CSS, and JS with **zero external CDN links, zero external fonts, and zero build step**.
 
 ### Authoritative Endpoints (`internal/protocol/http.go`)
-- `GET /` and static assets (`/app.js`, `/styles.css`) — Offline Web UI shell.
+- `GET /` and static assets (`/app.js`, `/bee.js`, `/styles.css`) — Offline Web UI shell.
 - `GET /api/state` — Complete local node snapshot (node ID, name, PID/PPID, ports, peers, pending offers, active transfers, history).
 - `GET /api/peers` — Current discovered + manual peers.
 - `POST /api/peers` — Add manual peer (`{"addr": "192.168.1.50:9000", "name": "..."}`).
