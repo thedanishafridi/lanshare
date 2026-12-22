@@ -23,6 +23,9 @@ var (
 type PeerRecord struct {
 	Peer  model.Peer `json:"peer"`
 	Addrs []string   `json:"addrs"`
+	// NameLearned marks a manual peer's name as taken from its HELLO, so a later
+	// HELLO may update it. A name the user chose is never replaced.
+	NameLearned bool `json:"-"`
 }
 
 // Clone returns a deep copy of PeerRecord safe to use outside any lock.
@@ -124,9 +127,16 @@ func (s *Store) UpsertPeer(peer model.Peer) (PeerRecord, bool) {
 	}
 
 	changed := false
-	if peer.Name != "" && peer.Name != existing.Peer.Name {
-		existing.Peer.Name = peer.Name
-		changed = true
+	// Re-registering a manual peer without a name must not put its address back.
+	placeholder := peer.Manual && existing.Peer.Manual && peer.Name == peer.Addr()
+	if peer.Name != "" && !placeholder {
+		if peer.Manual {
+			existing.NameLearned = false
+		}
+		if peer.Name != existing.Peer.Name {
+			existing.Peer.Name = peer.Name
+			changed = true
+		}
 	}
 	if peer.Manual && !existing.Peer.Manual {
 		existing.Peer.Manual = true
@@ -151,10 +161,9 @@ func (s *Store) UpsertPeer(peer model.Peer) (PeerRecord, bool) {
 	return existing.Clone(), changed
 }
 
-// RenameManualPeer replaces the placeholder name (the address) of the manual peer
-// registered for addr (host:port) with the name its HELLO announced. A name the user
-// chose is kept. It reports false when no such manual peer exists, name is empty, or
-// the peer already has a real name.
+// RenameManualPeer sets the name the manual peer registered for addr (host:port)
+// announced in HELLO, replacing the address placeholder or an earlier learned name.
+// A name the user chose is kept. It reports false when nothing changed.
 func (s *Store) RenameManualPeer(addr, name string) (PeerRecord, bool) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -163,10 +172,12 @@ func (s *Store) RenameManualPeer(addr, name string) (PeerRecord, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rec, ok := s.peers[ManualPeerID(addr)]
-	if !ok || !rec.Peer.Manual || strings.TrimSpace(rec.Peer.Name) != rec.Peer.Addr() {
+	if !ok || !rec.Peer.Manual || name == rec.Peer.Name ||
+		(!rec.NameLearned && strings.TrimSpace(rec.Peer.Name) != rec.Peer.Addr()) {
 		return PeerRecord{}, false
 	}
 	rec.Peer.Name = name
+	rec.NameLearned = true
 	return rec.Clone(), true
 }
 

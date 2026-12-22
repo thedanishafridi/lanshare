@@ -269,8 +269,14 @@ func TestRenameManualPeerReplacesOnlyPlaceholderName(t *testing.T) {
 	if !ok || rec.Peer.Name != "Bob" {
 		t.Fatalf("placeholder not renamed: ok=%v rec=%+v", ok, rec)
 	}
-	if _, ok := store.RenameManualPeer("127.0.0.1:9002", "Other"); ok {
-		t.Fatal("a learned name must not be replaced")
+	rec, ok = store.RenameManualPeer("127.0.0.1:9002", "Other")
+	if !ok || rec.Peer.Name != "Other" {
+		t.Fatalf("a learned name must follow a later HELLO: ok=%v rec=%+v", ok, rec)
+	}
+	// Re-registering by address alone keeps the learned name.
+	rec, _ = store.UpsertPeer(model.Peer{ID: ManualPeerID("127.0.0.1:9002"), Name: "127.0.0.1:9002", IP: "127.0.0.1", Port: 9002, Manual: true})
+	if rec.Peer.Name != "Other" {
+		t.Fatalf("address placeholder overwrote a learned name: %+v", rec)
 	}
 	if _, ok := store.RenameManualPeer("127.0.0.1:9003", "Bob"); ok {
 		t.Fatal("a user-chosen name must be kept")
