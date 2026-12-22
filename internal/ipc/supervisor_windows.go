@@ -96,7 +96,8 @@ func SpawnWorker(cfg SpawnConfig) (*WorkerProcess, error) {
 		cmd.Dir = cfg.Dir
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{
-		CreationFlags: windows.CREATE_NEW_PROCESS_GROUP,
+		// Started from the tray there is no console to share, and Windows would open one per worker.
+		CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW,
 	}
 
 	stdin, err := cmd.StdinPipe()
