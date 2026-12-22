@@ -74,8 +74,8 @@ func ValidateLocalRequest(r *http.Request, allowedPort int) error {
 		}
 	}
 
-	// 3. Require X-LANShare-Client: 1 on mutating POST requests only (never on GET/EventSource).
-	if r.Method == http.MethodPost {
+	// 3. Require X-LANShare-Client: 1 on mutating POST and DELETE requests (never on GET/EventSource).
+	if r.Method == http.MethodPost || r.Method == http.MethodDelete {
 		if strings.TrimSpace(r.Header.Get(ClientHeaderName)) != ClientHeaderValue {
 			return ErrMissingClientHeader
 		}
