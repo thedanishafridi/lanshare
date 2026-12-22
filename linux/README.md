@@ -2,13 +2,44 @@
 
 The C++17 version of LANShare described in the project proposal. Each computer on the network runs it, finds the others by itself, and can browse, download and send files. Every connection is handled by its own child process, made with `fork()`.
 
-## Run it
+## Set it up on a new Ubuntu computer
 
-```bash
-sudo apt install g++ make libssl-dev
-make
-./lanshare --name Alice
-```
+Tested on Ubuntu 24.04. Run everything as your normal user; only `apt` and `ufw` need `sudo`.
+
+1. Install the tools. `procps` and `psmisc` are only for the tests and the demo.
+
+   ```bash
+   sudo apt update
+   sudo apt install -y git g++ make libssl-dev procps psmisc
+   ```
+
+2. Get the code. The repo is private, so sign in with a GitHub account that has access to it. GitHub wants a personal access token here, not your password. You can also download the ZIP from the GitHub page, unpack it and open its `linux` folder.
+
+   ```bash
+   git clone https://github.com/thedanishafridi/lanshare
+   cd lanshare/linux
+   ```
+
+3. Build it and check it. This takes a minute or two and must end with `All checks passed.`
+
+   ```bash
+   make
+   make test
+   ```
+
+   If it doesn't, `SHOW_OUTPUT=1 make test` also prints what each copy showed.
+
+4. In a virtual machine, do the [VMware](#in-vmware) steps.
+
+5. Start it. Use a different name on each computer.
+
+   ```bash
+   ./lanshare --name Alice
+   ```
+
+6. Do steps 1 to 5 on a second Ubuntu computer on the same network. Within a few seconds, choosing 1 on each should list the other. Then put a file in `~/LANShare/shared/` on one and download it on the other with 2.
+
+## Use it
 
 Type a number and press Enter:
 
@@ -47,7 +78,11 @@ sudo ufw allow 9090:9110/tcp
 sudo ufw allow 9998/udp
 ```
 
-If devices don't appear, the network may block broadcasts. Run `hostname -I` on the other computer and choose 8 to type its address.
+If a device doesn't appear:
+
+1. Run `hostname -I` on both. The addresses should start the same, like `192.168.1.20` and `192.168.1.31`. If they don't, a network adapter isn't on Bridged, or the computers are on different networks.
+2. Run `ping` with the other computer's address. If nothing comes back, the network may block devices from reaching each other, as some university Wi-Fi does. Use a phone hotspot.
+3. If `ping` works, choose 8 and type the other computer's address and port. The port is shown when it starts.
 
 ## Where each concept is
 
