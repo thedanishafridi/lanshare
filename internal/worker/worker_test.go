@@ -20,7 +20,65 @@ import (
 	"lanshare/internal/config"
 	"lanshare/internal/model"
 	"lanshare/internal/protocol"
+	"lanshare/internal/secure"
 )
+
+var testKey = func() *secure.Identity {
+	id, err := secure.New()
+	if err != nil {
+		panic(err)
+	}
+	return id
+}()
+
+// The token alone isn't enough: a device other than the one that agreed the transfer is
+// dropped before it can show it, and the right one still gets through afterwards.
+func TestWorkerRefusesDataConnectionFromAnotherDevice(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(dir, "shared"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "shared", "a.txt"), []byte("secret"), 0o644)
+	tid := model.MustNewUUID()
+	token, _ := protocol.GenerateToken()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	inW, evCh, _ := runWorkerAsync(ctx, protocol.ParentCommand{
+		Type: protocol.IPCCommandRun, Role: protocol.WorkerRoleListen, Direction: protocol.WorkerDirSend,
+		TransferID: tid, PeerAddr: "127.0.0.1", Token: token, FileRelPath: "a.txt", Size: 6, DataDir: dir,
+	}, Options{Logger: config.NewLoggerWithWriter(io.Discard, slog.LevelError)})
+	defer inW.Close()
+	addr := fmt.Sprintf("127.0.0.1:%d", (<-evCh).Port)
+
+	try := func(id *secure.Identity) error {
+		raw, err := net.DialTimeout("tcp", addr, 2*time.Second)
+		if err != nil {
+			return err
+		}
+		defer raw.Close()
+		_ = raw.SetDeadline(time.Now().Add(3 * time.Second))
+		conn, err := id.Client(ctx, raw, "")
+		if err != nil {
+			return err
+		}
+		if err := protocol.WriteJSONFrame(conn, protocol.MsgTokenAuth, protocol.TokenAuthMsg{TransferID: tid, Token: token}); err != nil {
+			return err
+		}
+		reply, err := protocol.ReadFrame(conn)
+		if err == nil && reply.Type != protocol.MsgAck {
+			err = fmt.Errorf("reply %v", reply.Type)
+		}
+		return err
+	}
+	stranger, err := secure.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := try(stranger); err == nil {
+		t.Fatal("a stranger with the token was let in")
+	}
+	if err := try(testKey); err != nil {
+		t.Fatalf("the right device was refused: %v", err)
+	}
+}
 
 func runWorkerAsync(
 	ctx context.Context,
@@ -29,6 +87,13 @@ func runWorkerAsync(
 ) (stdinW *io.PipeWriter, eventsCh <-chan protocol.WorkerEvent, errCh <-chan error) {
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
+	// One test key plays both ends unless the test names others.
+	if cmd.Identity == "" {
+		cmd.Identity, _ = testKey.Export()
+	}
+	if cmd.PeerFingerprint == "" {
+		cmd.PeerFingerprint = testKey.Fingerprint()
+	}
 
 	evCh := make(chan protocol.WorkerEvent, 32)
 	doneErr := make(chan error, 1)
@@ -202,11 +267,15 @@ func TestWorkerOneTimeTokenValidation(t *testing.T) {
 				t.Fatalf("expected listening event, got %+v", ev)
 			}
 
-			conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", ev.Port), 2*time.Second)
+			raw, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", ev.Port), 2*time.Second)
 			if err != nil {
 				t.Fatalf("dial listener: %v", err)
 			}
-			defer conn.Close()
+			defer raw.Close()
+			conn, err := testKey.Client(ctx, raw, "")
+			if err != nil {
+				t.Fatalf("secure listener: %v", err)
+			}
 
 			authTID := tid
 			authTok := token

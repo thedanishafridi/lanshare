@@ -141,6 +141,16 @@ type resumeCheckResult struct {
 
 // inspectResumePart checks downloadsDir for an existing .part + .meta.json matching
 // (transferID, size, modTimeUnix) under the dedicated .lock file.
+// partOwner is the fingerprint of the device a stopped download came from. Records written
+// before devices had keys give "", which matches no device.
+func partOwner(metaPath string) string {
+	meta, err := loadPartMeta(metaPath)
+	if err != nil {
+		return ""
+	}
+	return meta.Peer
+}
+
 func inspectResumePart(
 	ctx context.Context,
 	downloadsDir, fileRelPath, transferID string,

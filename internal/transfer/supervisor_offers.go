@@ -8,6 +8,7 @@ import (
 
 	"lanshare/internal/model"
 	"lanshare/internal/protocol"
+	"lanshare/internal/secure"
 	"lanshare/internal/security"
 	"lanshare/internal/syncstate"
 )
@@ -31,16 +32,24 @@ func (s *Supervisor) handleIncomingPushOffer(
 		return
 	}
 
+	if offer.Batch != nil {
+		s.handleBatchOffer(ctx, conn, remoteHello, offer)
+		return
+	}
+
 	// Check if this incoming PUSH_OFFER matches an existing resumable .part + .meta.json
 	// for the exact same (TransferID, Size, ModTimeUnix). If so, auto-accept with the
 	// existing offset instead of re-prompting the human.
 	resume := inspectResumePart(ctx, s.cfg.Dirs.Downloads, offer.File.RelPath, offer.TransferID, offer.File.Size, offer.File.ModTimeUnix)
 
+	// Anyone could learn a transfer ID; only the device that began it skips the prompt.
+	peer := secure.PeerFingerprint(conn)
+
 	var acceptOffset int64
 	autoAccepted := false
 
 	switch {
-	case resume.matched && resume.offset > 0:
+	case resume.matched && resume.offset > 0 && partOwner(resume.metaPath) == peer:
 		acceptOffset = resume.offset
 		autoAccepted = true
 		s.cfg.Logger.Info("auto-accepting resumed push offer from existing .part",
@@ -48,7 +57,7 @@ func (s *Supervisor) handleIncomingPushOffer(
 			"file", offer.File.Name,
 			"offset", acceptOffset,
 		)
-		if err := writeAccept(ctx, conn, offer.TransferID, acceptOffset); err != nil {
+		if err := writeAccept(ctx, conn, offer.TransferID, acceptOffset, ""); err != nil {
 			return
 		}
 
@@ -61,7 +70,7 @@ func (s *Supervisor) handleIncomingPushOffer(
 		_ = writeReject(ctx, conn, offer.TransferID, "RESUME_META_MISMATCH")
 		return
 
-	case s.matchesAcceptedPush(offer.TransferID, offer.File):
+	case s.matchesAcceptedPush(offer.TransferID, peer, offer.File):
 		// Previously human-accepted TransferID restarting cleanly from offset 0 (e.g. after hash mismatch).
 		acceptOffset = 0
 		autoAccepted = true
@@ -69,47 +78,92 @@ func (s *Supervisor) handleIncomingPushOffer(
 			"transfer_id", offer.TransferID,
 			"file", offer.File.Name,
 		)
-		if err := writeAccept(ctx, conn, offer.TransferID, 0); err != nil {
+		if err := writeAccept(ctx, conn, offer.TransferID, 0, ""); err != nil {
 			return
 		}
 	}
 
 	if !autoAccepted {
-		dec, err := HandlePushOffer(ctx, conn, offer, s.cfg.OfferTTL, func(inc model.IncomingOffer) (<-chan OfferDecision, func(), error) {
-			stateCh, regErr := s.cfg.Store.RegisterOffer(inc)
-			if regErr != nil {
-				return nil, nil, regErr
-			}
-			if s.cfg.OnOffer != nil {
-				s.cfg.OnOffer(inc)
-			}
-			outCh := make(chan OfferDecision, 1)
-			go func() {
-				defer close(outCh)
-				if sd, ok := <-stateCh; ok {
-					outCh <- OfferDecision{
-						Accepted: sd.Status == model.OfferAccepted,
-						Offset:   sd.Offset,
-						Reason:   sd.Reason,
-					}
-				}
-			}()
-			cleanup := func() {
-				if s.cfg.Store.CancelOfferOnDisconnect(inc.TransferID) && s.cfg.OnOffer != nil {
-					expired := inc
-					expired.Status = model.OfferExpired
-					s.cfg.OnOffer(expired)
-				}
-			}
-			return outCh, cleanup, nil
-		})
+		dec, err := HandlePushOffer(ctx, conn, offer, s.cfg.OfferTTL, s.offerRegistrar(peer, nil, nil))
 		if err != nil || !dec.Accepted {
 			return
 		}
 		acceptOffset = dec.Offset
-		s.rememberAcceptedPush(offer.TransferID, offer.File)
+		s.rememberAcceptedPush(offer.TransferID, peer, offer.File)
 	}
 
+	s.startReceive(ctx, conn, remoteHello, offer, acceptOffset, "", model.BatchInfo{})
+}
+
+// offerRegistrar publishes a pending offer and relays the user's decision.
+// decorate may change the offer before it is shown; onAccept runs after the user
+// accepts and before the sender is told. Both may be nil. peer is the fingerprint the
+// sender proved; a paired device set to auto-accept is answered without a prompt.
+func (s *Supervisor) offerRegistrar(
+	peer string,
+	decorate func(*model.IncomingOffer),
+	onAccept func(*OfferDecision),
+) OfferRegistrar {
+	return func(inc model.IncomingOffer) (<-chan OfferDecision, func(), error) {
+		device, trusted := s.cfg.Trust.Get(peer)
+		if trusted && device.AutoAccept {
+			dec := OfferDecision{Accepted: true}
+			if onAccept != nil {
+				onAccept(&dec)
+			}
+			ch := make(chan OfferDecision, 1)
+			ch <- dec
+			close(ch)
+			return ch, func() {}, nil
+		}
+		inc.Trusted, inc.NameBorrowed = trusted, s.cfg.Trust.Borrowed(peer, inc.SenderName)
+		if decorate != nil {
+			decorate(&inc)
+		}
+		stateCh, regErr := s.cfg.Store.RegisterOffer(inc)
+		if regErr != nil {
+			return nil, nil, regErr
+		}
+		if s.cfg.OnOffer != nil {
+			s.cfg.OnOffer(inc)
+		}
+		outCh := make(chan OfferDecision, 1)
+		go func() {
+			defer close(outCh)
+			if sd, ok := <-stateCh; ok {
+				dec := OfferDecision{
+					Accepted: sd.Status == model.OfferAccepted,
+					Offset:   sd.Offset,
+					Reason:   sd.Reason,
+				}
+				if dec.Accepted && onAccept != nil {
+					onAccept(&dec)
+				}
+				outCh <- dec
+			}
+		}()
+		cleanup := func() {
+			if s.cfg.Store.CancelOfferOnDisconnect(inc.TransferID) && s.cfg.OnOffer != nil {
+				expired := inc
+				expired.Status = model.OfferExpired
+				s.cfg.OnOffer(expired)
+			}
+		}
+		return outCh, cleanup, nil
+	}
+}
+
+// startReceive creates the job for an accepted offer, spawns the receive worker
+// and sends REDIRECT. dest is the batch destination relative to downloads.
+func (s *Supervisor) startReceive(
+	ctx context.Context,
+	conn net.Conn,
+	remoteHello protocol.HelloMsg,
+	offer protocol.PushOfferMsg,
+	acceptOffset int64,
+	dest string,
+	batch model.BatchInfo,
+) {
 	remoteIP := remoteHostFromConn(conn)
 	now := time.Now().UTC()
 	job, err := model.NewTransferJob(
@@ -127,6 +181,7 @@ func (s *Supervisor) handleIncomingPushOffer(
 		s.sendControlErr(ctx, conn, offer.TransferID, "INTERNAL", err.Error())
 		return
 	}
+	job.BatchInfo = batch
 	if err := s.prepareServerTransferJob(job); err != nil {
 		s.sendControlErr(ctx, conn, offer.TransferID, "DUPLICATE_TRANSFER", err.Error())
 		return
@@ -147,6 +202,7 @@ func (s *Supervisor) handleIncomingPushOffer(
 		TransferID:       offer.TransferID,
 		Offset:           acceptOffset,
 		PeerAddr:         remoteIP,
+		PeerFingerprint:  secure.PeerFingerprint(conn),
 		Token:            token,
 		FileRelPath:      offer.File.RelPath,
 		Size:             offer.File.Size,
@@ -154,6 +210,7 @@ func (s *Supervisor) handleIncomingPushOffer(
 		ExpectedSHA256:   offer.File.SHA256,
 		DataDir:          s.cfg.Dirs.Root,
 		ConnectTimeoutMS: int(s.cfg.WorkerConnectTimeout.Milliseconds()),
+		DestRelPath:      dest,
 	}, false, false)
 	if err != nil {
 		s.failPreSpawnTransfer(ctx, offer.TransferID, err.Error())
@@ -176,7 +233,8 @@ func (s *Supervisor) handleIncomingPushOffer(
 		File:       offer.File,
 	}); err != nil {
 		s.cfg.Logger.Warn("failed to write PUSH REDIRECT", "transfer_id", offer.TransferID, "err", err)
-		_, _ = s.CancelTransfer(offer.TransferID)
+		// Not CancelTransfer: the sender may retry this batch file.
+		_, _ = s.stopTransfer(offer.TransferID)
 	}
 }
 
@@ -188,7 +246,8 @@ func (s *Supervisor) AcceptOffer(ctx context.Context, transferID string) (model.
 		return model.IncomingOffer{}, syncstate.ErrOfferNotFound
 	}
 	var offset int64
-	if offer.FileName != "" && offer.FileSize > 0 {
+	// A batch offer is named for the whole batch; its parts are matched per file.
+	if offer.BatchID == "" && offer.FileName != "" && offer.FileSize > 0 {
 		// Check if a matching .part exists for this exact TransferID.
 		res := inspectResumePart(ctx, s.cfg.Dirs.Downloads, offer.FileName, offer.TransferID, offer.FileSize, 0)
 		if res.matched {
@@ -214,9 +273,15 @@ func (s *Supervisor) RejectOffer(transferID, reason string) (model.IncomingOffer
 	})
 }
 
-func (s *Supervisor) rememberAcceptedPush(transferID string, meta protocol.FileMeta) {
+// acceptedPush is a file the user said yes to, and the device they said it to.
+type acceptedPush struct {
+	meta protocol.FileMeta
+	peer string
+}
+
+func (s *Supervisor) rememberAcceptedPush(transferID, peer string, meta protocol.FileMeta) {
 	s.mu.Lock()
-	s.acceptedPush[transferID] = meta
+	s.acceptedPush[transferID] = acceptedPush{meta: meta, peer: peer}
 	s.mu.Unlock()
 }
 
@@ -226,12 +291,13 @@ func (s *Supervisor) forgetAcceptedPush(transferID string) {
 	s.mu.Unlock()
 }
 
-func (s *Supervisor) matchesAcceptedPush(transferID string, meta protocol.FileMeta) bool {
+func (s *Supervisor) matchesAcceptedPush(transferID, peer string, meta protocol.FileMeta) bool {
 	s.mu.Lock()
-	prev, ok := s.acceptedPush[transferID]
+	accepted, ok := s.acceptedPush[transferID]
 	s.mu.Unlock()
-	if !ok {
+	if !ok || accepted.peer != peer {
 		return false
 	}
+	prev := accepted.meta
 	return prev.RelPath == meta.RelPath && prev.Size == meta.Size && prev.ModTimeUnix == meta.ModTimeUnix
 }

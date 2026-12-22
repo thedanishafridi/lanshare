@@ -129,6 +129,7 @@ func (s *Supervisor) runPullRetryLoop(
 		}
 	}
 
+	opts.pin = &peerPin{fingerprint: s.pinFor(opts.PeerID, opts.PeerAddr)}
 	knownSize := opts.KnownSize
 	knownModTime := opts.KnownModTimeUnix
 	hashRestartsUsed := 0
@@ -178,7 +179,7 @@ func (s *Supervisor) runPullRetryLoop(
 
 		s.transitionToHandshaking(transferID)
 
-		redir, nonRetryable, reqErr := s.sendPullRequest(ctx, opts.PeerAddr, transferID, normRel, offset)
+		redir, nonRetryable, reqErr := s.sendPullRequest(ctx, opts.PeerAddr, transferID, normRel, offset, opts.pin)
 		if reqErr != nil {
 			if nonRetryable || ctx.Err() != nil || attempt >= maxTotalAttempts {
 				termState := model.StateFailed
@@ -235,6 +236,7 @@ func (s *Supervisor) runPullRetryLoop(
 			TransferID:       transferID,
 			Offset:           redir.Offset,
 			PeerAddr:         dataAddr,
+			PeerFingerprint:  opts.pin.get(),
 			Token:            redir.Token,
 			FileRelPath:      normRel,
 			Size:             redir.File.Size,
@@ -335,14 +337,15 @@ func (s *Supervisor) sendPullRequest(
 	ctx context.Context,
 	peerAddr, transferID, normRel string,
 	offset int64,
+	pin *peerPin,
 ) (protocol.RedirectMsg, bool, error) {
-	conn, err := (&net.Dialer{Timeout: DefaultControlTimeout}).DialContext(ctx, "tcp", peerAddr)
+	conn, err := s.dialControl(ctx, peerAddr, pin)
 	if err != nil {
-		return protocol.RedirectMsg{}, false, fmt.Errorf("dial peer %q: %w", peerAddr, err)
+		return protocol.RedirectMsg{}, false, err
 	}
 	defer conn.Close()
 
-	if err := s.helloPeer(ctx, conn, peerAddr); err != nil {
+	if _, err := s.helloPeer(ctx, conn, peerAddr); err != nil {
 		return protocol.RedirectMsg{}, false, err
 	}
 

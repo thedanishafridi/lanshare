@@ -24,7 +24,9 @@ var (
 type OfferDecision struct {
 	Accepted bool
 	Offset   int64
-	Reason   string
+	// BatchToken is returned with the first acceptance of a multi-file send.
+	BatchToken string
+	Reason     string
 }
 
 // OfferRegistrar registers a pending IncomingOffer and returns:
@@ -87,7 +89,7 @@ func SendPushOffer(
 		if acc.Offset < 0 || acc.Offset > offer.File.Size {
 			return OfferDecision{}, fmt.Errorf("ACCEPT offset %d out of range [0,%d]", acc.Offset, offer.File.Size)
 		}
-		return OfferDecision{Accepted: true, Offset: acc.Offset}, nil
+		return OfferDecision{Accepted: true, Offset: acc.Offset, BatchToken: acc.BatchToken}, nil
 
 	case protocol.MsgReject:
 		var rej protocol.RejectMsg
@@ -224,7 +226,7 @@ func HandlePushOffer(
 			return OfferDecision{Accepted: false, Reason: "CANCELLED"}, nil
 		}
 		if dec.Accepted {
-			if err := writeAccept(ctx, conn, offerMsg.TransferID, dec.Offset); err != nil {
+			if err := writeAccept(ctx, conn, offerMsg.TransferID, dec.Offset, dec.BatchToken); err != nil {
 				return OfferDecision{}, err
 			}
 			return dec, nil
@@ -259,13 +261,14 @@ func HandlePushOffer(
 	}
 }
 
-func writeAccept(ctx context.Context, conn net.Conn, transferID string, offset int64) error {
+func writeAccept(ctx context.Context, conn net.Conn, transferID string, offset int64, batchToken string) error {
 	if err := setWriteDeadline(ctx, conn, DefaultControlTimeout); err != nil {
 		return err
 	}
 	err := protocol.WriteJSONFrame(conn, protocol.MsgAccept, protocol.AcceptMsg{
 		TransferID: transferID,
 		Offset:     offset,
+		BatchToken: batchToken,
 	})
 	_ = conn.SetWriteDeadline(time.Time{})
 	return err

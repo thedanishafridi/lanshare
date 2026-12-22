@@ -3,7 +3,9 @@ package worker
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +21,7 @@ import (
 
 	"lanshare/internal/config"
 	"lanshare/internal/protocol"
+	"lanshare/internal/secure"
 	"lanshare/internal/security"
 	"lanshare/internal/storage"
 	"lanshare/internal/transfer"
@@ -152,11 +155,15 @@ func RunWithOptions(ctx context.Context, in io.Reader, out io.Writer, opts Optio
 	)
 
 	var conn net.Conn
-	switch cmd.Role {
-	case protocol.WorkerRoleListen:
-		conn, err = acceptAuthenticatedConn(runCtx, cmd, pid, connectTimeout, authTimeout, emitter, logger)
-	case protocol.WorkerRoleDial:
-		conn, err = dialAuthenticatedConn(runCtx, cmd, connectTimeout, authTimeout, logger)
+	identity, err := secure.Import(cmd.Identity)
+	switch {
+	case err != nil:
+	case cmd.PeerFingerprint == "":
+		err = errors.New("run command names no peer device")
+	case cmd.Role == protocol.WorkerRoleListen:
+		conn, err = acceptAuthenticatedConn(runCtx, cmd, identity, pid, connectTimeout, authTimeout, emitter, logger)
+	case cmd.Role == protocol.WorkerRoleDial:
+		conn, err = dialAuthenticatedConn(runCtx, cmd, identity, connectTimeout, authTimeout, logger)
 	default:
 		err = fmt.Errorf("unsupported worker role %q", cmd.Role)
 	}
@@ -179,6 +186,7 @@ func RunWithOptions(ctx context.Context, in io.Reader, out io.Writer, opts Optio
 
 	var sha string
 	var totalBytes int64
+	var finalRel string
 
 	switch cmd.Direction {
 	case protocol.WorkerDirSend:
@@ -203,7 +211,12 @@ func RunWithOptions(ctx context.Context, in io.Reader, out io.Writer, opts Optio
 		}
 
 	case protocol.WorkerDirReceive:
-		sha, totalBytes, err = runReceiveAndCommit(transferCtx, conn, dirs, cmd, pid, emitter)
+		sha, totalBytes, finalRel, err = runReceiveAndCommit(transferCtx, conn, dirs, cmd, pid, emitter)
+		if err == nil {
+			if motwErr := markOfTheWeb(filepath.Join(dirs.Downloads, filepath.FromSlash(finalRel))); motwErr != nil {
+				logger.Warn("mark of the web not written", "transfer_id", cmd.TransferID, "err", motwErr)
+			}
+		}
 
 	default:
 		err = fmt.Errorf("unsupported worker direction %q", cmd.Direction)
@@ -232,6 +245,8 @@ func RunWithOptions(ctx context.Context, in io.Reader, out io.Writer, opts Optio
 		SHA256:     sha,
 		BytesDone:  totalBytes,
 		TotalBytes: totalBytes,
+
+		FinalRelPath: finalRel,
 	})
 	return nil
 }
@@ -239,6 +254,7 @@ func RunWithOptions(ctx context.Context, in io.Reader, out io.Writer, opts Optio
 func acceptAuthenticatedConn(
 	ctx context.Context,
 	cmd protocol.ParentCommand,
+	identity *secure.Identity,
 	pid int,
 	connectTimeout time.Duration,
 	authTimeout time.Duration,
@@ -329,8 +345,21 @@ func acceptAuthenticatedConn(
 			continue
 		}
 
+		shakeCtx, cancelShake := context.WithTimeout(ctx, authTimeout)
+		secured, tlsErr := identity.Server(shakeCtx, conn, cmd.PeerFingerprint)
+		cancelShake()
+		if tlsErr != nil {
+			logger.Warn("worker rejected data connection",
+				"transfer_id", cmd.TransferID,
+				"remote_addr", conn.RemoteAddr().String(),
+				"err", tlsErr,
+			)
+			_ = conn.Close()
+			continue
+		}
+
 		// Single-accept: immediately close listener as soon as the expected peer connects.
-		accepted = conn
+		accepted = secured
 		break
 	}
 
@@ -399,14 +428,20 @@ func acceptAuthenticatedConn(
 func dialAuthenticatedConn(
 	ctx context.Context,
 	cmd protocol.ParentCommand,
+	identity *secure.Identity,
 	connectTimeout time.Duration,
 	authTimeout time.Duration,
 	logger *slog.Logger,
 ) (net.Conn, error) {
 	dialer := net.Dialer{Timeout: connectTimeout}
-	conn, err := dialer.DialContext(ctx, "tcp", cmd.PeerAddr)
+	raw, err := dialer.DialContext(ctx, "tcp", cmd.PeerAddr)
 	if err != nil {
 		return nil, fmt.Errorf("dial redirected peer %q: %w", cmd.PeerAddr, err)
+	}
+	conn, err := identity.Client(ctx, raw, cmd.PeerFingerprint)
+	if err != nil {
+		_ = raw.Close()
+		return nil, fmt.Errorf("secure redirected peer %q: %w", cmd.PeerAddr, err)
 	}
 
 	_ = conn.SetWriteDeadline(time.Now().Add(authTimeout))
@@ -481,18 +516,37 @@ func runReceiveAndCommit(
 	cmd protocol.ParentCommand,
 	pid int,
 	emitter *eventEmitter,
-) (string, int64, error) {
+) (string, int64, string, error) {
 	safeName, err := security.SanitizeFilename(path.Base(strings.ReplaceAll(cmd.FileRelPath, `\`, "/")))
 	if err != nil {
-		return "", 0, err
+		return "", 0, "", err
 	}
-	targetBase, err := security.ResolveSafeFilePath(dirs.Downloads, safeName)
+	// Batch files land at DestRelPath, a path the parent already validated and
+	// approved; it is checked against the downloads jail again here.
+	relDir, rel := ".", safeName
+	if cmd.DestRelPath != "" {
+		normRel, err := security.ValidateListingRelPath(cmd.DestRelPath)
+		if err != nil {
+			return "", 0, "", err
+		}
+		relDir, safeName, rel = path.Dir(normRel), path.Base(normRel), normRel
+	}
+	targetBase, err := security.ResolveSafeFilePath(dirs.Downloads, rel)
 	if err != nil {
-		return "", 0, err
+		return "", 0, "", err
+	}
+	targetDir := filepath.Dir(targetBase)
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		return "", 0, "", err
 	}
 	partPath := targetBase + ".part"
 	metaPath := targetBase + ".meta.json"
+	// A flat lock name keeps the .locks folder out of received subfolders.
 	lockPath := storage.LockPathFor(targetBase)
+	if relDir != "." {
+		sum := sha256.Sum256([]byte(strings.ToLower(rel)))
+		lockPath = storage.LockPathFor(filepath.Join(dirs.Downloads, hex.EncodeToString(sum[:])))
+	}
 
 	var lastEmit time.Time
 	res, err := transfer.ReceiveFile(
@@ -524,24 +578,24 @@ func runReceiveAndCommit(
 		},
 	)
 	if err != nil {
-		return "", 0, err
+		return "", 0, "", err
 	}
 
 	// Acquire dedicated .lock file briefly to atomically rename verified .part -> final destination.
 	fileLock, err := storage.AcquireFileLock(ctx, lockPath, true)
 	if err != nil {
-		return "", 0, err
+		return "", 0, "", err
 	}
 	defer fileLock.Unlock()
 
-	finalPath, err := security.ResolveConflictPath(dirs.Downloads, safeName, security.ConflictRename)
+	finalPath, err := security.ResolveConflictPath(targetDir, safeName, security.ConflictRename)
 	if err != nil {
-		return "", 0, err
+		return "", 0, "", err
 	}
 	if err := storage.RetrySharingViolation(ctx, func() error {
 		return os.Rename(partPath, finalPath)
 	}); err != nil {
-		return "", 0, fmt.Errorf("atomic rename %q -> %q: %w", filepath.Base(partPath), filepath.Base(finalPath), err)
+		return "", 0, "", fmt.Errorf("atomic rename %q -> %q: %w", filepath.Base(partPath), filepath.Base(finalPath), err)
 	}
 	_ = storage.RetrySharingViolation(ctx, func() error {
 		rmErr := os.Remove(metaPath)
@@ -551,7 +605,13 @@ func runReceiveAndCommit(
 		return rmErr
 	})
 
-	return res.SHA256, res.TotalBytes, nil
+	return res.SHA256, res.TotalBytes, path.Join(relDir, filepath.Base(finalPath)), nil
+}
+
+// markOfTheWeb tags a received file as downloaded (Internet zone), so Windows
+// applies its usual warnings when it is opened.
+func markOfTheWeb(filePath string) error {
+	return os.WriteFile(filePath+":Zone.Identifier", []byte("[ZoneTransfer]\r\nZoneId=3\r\n"), 0o644)
 }
 
 func extractExpectedPeerIP(peerAddr string) (netip.Addr, error) {

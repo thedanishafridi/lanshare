@@ -51,6 +51,16 @@ func (s *Supervisor) StartPushWithOptions(
 		}
 	}
 
+	// The send worker reads localPath; the peer is told meta.RelPath.
+	localPath := meta.RelPath
+	var batchInfo model.BatchInfo
+	if opts.batch != nil {
+		meta.RelPath = opts.batch.batch.manifest[opts.batch.index].RelPath
+		meta.Name = path.Base(meta.RelPath)
+		batchInfo = opts.batch.batch.info
+		batchInfo.BatchIndex = opts.batch.index + 1
+	}
+
 	now := time.Now().UTC()
 	job, err := model.NewTransferJob(
 		transferID,
@@ -66,10 +76,16 @@ func (s *Supervisor) StartPushWithOptions(
 	if err != nil {
 		return model.TransferJob{}, nil, err
 	}
+	job.BatchInfo = batchInfo
 	if err := s.cfg.Store.AddTransfer(job); err != nil {
 		return model.TransferJob{}, nil, err
 	}
 	job, _ = s.cfg.Store.UpdateTransferState(transferID, model.StateAwaitingAccept, "", now)
+
+	opts.pin = &peerPin{fingerprint: s.pinFor(opts.PeerID, opts.PeerAddr)}
+	if opts.batch != nil {
+		opts.pin = &opts.batch.batch.pin
+	}
 
 	loopCtx, cancelLoop := context.WithCancel(s.baseContext(ctx))
 	s.mu.Lock()
@@ -88,7 +104,7 @@ func (s *Supervisor) StartPushWithOptions(
 			delete(s.retryCancels, transferID)
 			s.mu.Unlock()
 		}()
-		s.runPushRetryLoop(loopCtx, transferID, meta, opts, firstReadyCh, finalDoneCh)
+		s.runPushRetryLoop(loopCtx, transferID, localPath, meta, opts, firstReadyCh, finalDoneCh)
 	}()
 
 	var firstErr error
@@ -109,7 +125,7 @@ func (s *Supervisor) StartPushWithOptions(
 
 func (s *Supervisor) runPushRetryLoop(
 	ctx context.Context,
-	transferID string,
+	transferID, localPath string,
 	meta protocol.FileMeta,
 	opts PushOptions,
 	firstReadyCh chan<- error,
@@ -139,11 +155,12 @@ func (s *Supervisor) runPushRetryLoop(
 			return
 		}
 
-		dec, redir, nonRetryable, reqErr := s.negotiatePushOffer(ctx, opts.PeerAddr, transferID, meta)
+		dec, redir, nonRetryable, reqErr := s.negotiatePushOffer(ctx, opts.PeerAddr, transferID, meta, opts.batch, opts.pin)
+		s.noteBatchAnswer(opts.batch, dec)
 		if reqErr != nil {
 			if nonRetryable || ctx.Err() != nil || attempt >= maxTotalAttempts {
 				termState := model.StateFailed
-				if !dec.Accepted && dec.Reason == "USER_REJECTED" {
+				if !dec.Accepted && (dec.Reason == "USER_REJECTED" || dec.Reason == reasonBatchCancelled) {
 					termState = model.StateCancelled
 				} else if ctx.Err() != nil {
 					termState = model.StateCancelled
@@ -198,8 +215,9 @@ func (s *Supervisor) runPushRetryLoop(
 			TransferID:       transferID,
 			Offset:           dec.Offset,
 			PeerAddr:         dataAddr,
+			PeerFingerprint:  opts.pin.get(),
 			Token:            redir.Token,
-			FileRelPath:      meta.RelPath,
+			FileRelPath:      localPath,
 			Size:             meta.Size,
 			ModTimeUnix:      meta.ModTimeUnix,
 			DataDir:          s.cfg.Dirs.Root,
@@ -289,23 +307,26 @@ func (s *Supervisor) negotiatePushOffer(
 	ctx context.Context,
 	peerAddr, transferID string,
 	meta protocol.FileMeta,
+	batch *pushBatchFile,
+	pin *peerPin,
 ) (OfferDecision, protocol.RedirectMsg, bool, error) {
-	conn, err := (&net.Dialer{Timeout: DefaultControlTimeout}).DialContext(ctx, "tcp", peerAddr)
+	conn, err := s.dialControl(ctx, peerAddr, pin)
 	if err != nil {
-		return OfferDecision{}, protocol.RedirectMsg{}, false, fmt.Errorf("dial peer %q: %w", peerAddr, err)
+		return OfferDecision{}, protocol.RedirectMsg{}, false, err
 	}
 	defer conn.Close()
 
-	if err := s.helloPeer(ctx, conn, peerAddr); err != nil {
+	if _, err := s.helloPeer(ctx, conn, peerAddr); err != nil {
 		return OfferDecision{}, protocol.RedirectMsg{}, false, err
 	}
 
 	dec, err := SendPushOffer(ctx, conn, protocol.PushOfferMsg{
 		TransferID: transferID,
 		SenderID:   s.cfg.PeerID,
-		SenderName: s.cfg.Name,
+		SenderName: s.localName(),
 		File:       meta,
 		TTLSeconds: int(s.cfg.OfferTTL.Seconds()),
+		Batch:      s.offerFor(batch),
 	}, s.cfg.OfferTTL+5*time.Second)
 	if err != nil {
 		return OfferDecision{}, protocol.RedirectMsg{}, false, err

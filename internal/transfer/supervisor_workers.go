@@ -29,6 +29,7 @@ type workerPipeMsg struct {
 
 type attemptOutcome struct {
 	completed    bool
+	finalRel     string // received file, relative to downloads
 	cancelled    bool
 	hashMismatch bool
 	sha256       string
@@ -36,6 +37,7 @@ type attemptOutcome struct {
 	totalBytes   int64
 	workerPID    int
 	errMsg       string
+	unverified   bool // the sender gave no hash to compare with
 }
 
 type activeWorker struct {
@@ -56,6 +58,7 @@ type activeWorker struct {
 	// Last reported terminal signal from stdout before process exit.
 	completedSeen bool
 	completedSHA  string
+	completedRel  string
 	completedDone int64
 	completedTot  int64
 	failedSeen    bool
@@ -91,6 +94,13 @@ func (a *activeWorker) notifyDone(job model.TransferJob) {
 
 // CancelTransfer cancels any in-flight retry loop AND active worker process for transferID.
 func (s *Supervisor) CancelTransfer(transferID string) (ipc.ExitResult, bool) {
+	// A batch file the user cancelled is not accepted again.
+	s.closeBatchFile(transferID)
+	return s.stopTransfer(transferID)
+}
+
+// stopTransfer ends a transfer's retry loop and worker.
+func (s *Supervisor) stopTransfer(transferID string) (ipc.ExitResult, bool) {
 	s.mu.Lock()
 	if cancelFn, ok := s.retryCancels[transferID]; ok {
 		cancelFn()
@@ -137,6 +147,7 @@ func (s *Supervisor) spawnManagedWorker(
 
 	_, _ = s.cfg.Store.SetWorkerPID(cmd.TransferID, proc.PID(), time.Now().UTC())
 
+	cmd.Identity = s.identityPEM
 	if err := proc.SendCommand(cmd); err != nil {
 		proc.Cancel(cmd.TransferID, ipc.DefaultGraceTimeout)
 		s.mu.Lock()
@@ -240,14 +251,17 @@ func (s *Supervisor) processWorkerMsg(ctx context.Context, msg workerPipeMsg) {
 		case protocol.IPCEventCompleted:
 			aw.completedSeen = true
 			aw.completedSHA = ev.SHA256
+			aw.completedRel = ev.FinalRelPath
 			aw.completedDone = ev.BytesDone
 			aw.completedTot = ev.TotalBytes
 			if !aw.parentManagedRetry {
 				s.forgetAcceptedPush(msg.transferID)
+				s.closeBatchFile(msg.transferID)
 				if !aw.terminalRecorded {
 					aw.terminalRecorded = true
 					s.finalizeCompleted(msg.transferID, attemptOutcome{
 						completed:  true,
+						finalRel:   ev.FinalRelPath,
 						sha256:     ev.SHA256,
 						bytesDone:  ev.BytesDone,
 						totalBytes: ev.TotalBytes,
@@ -286,6 +300,7 @@ func (s *Supervisor) processWorkerMsg(ctx context.Context, msg workerPipeMsg) {
 			completed:  aw.completedSeen,
 			cancelled:  aw.cancelRequested.Load(),
 			sha256:     aw.completedSHA,
+			finalRel:   aw.completedRel,
 			bytesDone:  aw.completedDone,
 			totalBytes: aw.completedTot,
 			workerPID:  msg.exit.PID,

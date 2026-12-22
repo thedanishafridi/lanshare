@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"lanshare/internal/protocol"
+	"lanshare/internal/secure"
 	"lanshare/internal/storage"
 )
 
@@ -316,6 +317,7 @@ func ReceiveFile(
 		Size:         totalSize,
 		ModTimeUnix:  modTimeUnix,
 		BytesWritten: startOffset,
+		Peer:         secure.PeerFingerprint(conn),
 	}
 	if metaPath != "" {
 		if err := savePartMeta(ctx, metaPath, meta); err != nil {

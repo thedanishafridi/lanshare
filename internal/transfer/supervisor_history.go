@@ -31,13 +31,16 @@ func (s *Supervisor) finalizeCompleted(transferID string, out attemptOutcome) mo
 		BytesTransferred: out.bytesDone,
 		TotalBytes:       out.totalBytes,
 		SHA256:           out.sha256,
-		Verified:         true,
+		Verified:         !out.unverified,
 		Timestamp:        now,
 	})
 	if err != nil {
 		if cur, ok := s.cfg.Store.GetTransfer(transferID); ok {
 			finalJob = cur
 		}
+	}
+	if finalJob.Direction == model.DirectionRecv {
+		finalJob.FilePath = out.finalRel
 	}
 	rec := finalJob.ToHistoryRecord()
 	s.appendHistoryBestEffort(rec)

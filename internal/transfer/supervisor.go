@@ -12,7 +12,7 @@ import (
 	"lanshare/internal/config"
 	"lanshare/internal/ipc"
 	"lanshare/internal/model"
-	"lanshare/internal/protocol"
+	"lanshare/internal/secure"
 	"lanshare/internal/storage"
 	"lanshare/internal/syncstate"
 )
@@ -41,6 +41,7 @@ type PullOptions struct {
 	KnownSize        int64
 	KnownModTimeUnix int64
 	StrictResume     bool
+	pin              *peerPin
 }
 
 // PushOptions configures an outbound PUSH transfer with optional stable TransferID.
@@ -50,6 +51,8 @@ type PushOptions struct {
 	PeerID      string
 	PeerName    string
 	FileRelPath string
+	batch       *pushBatchFile // set by StartPushBatch
+	pin         *peerPin
 }
 
 // SupervisorConfig configures the parent transfer Supervisor.
@@ -73,6 +76,17 @@ type SupervisorConfig struct {
 	// OnPeerNamed fires when a HELLO reveals the real name of a manually added peer
 	// that is still labelled with its address.
 	OnPeerNamed func(syncstate.PeerRecord)
+	// Ghost starts the supervisor closing every inbound control connection.
+	Ghost bool
+	// Identity is this device's key. Left nil, one is made for this run only.
+	Identity *secure.Identity
+	// Trust lists the paired devices. Left nil, the list lives in memory.
+	Trust *secure.Book
+	// OnPairing fires at every step of a pairing, on both devices.
+	OnPairing func(model.Pairing)
+	// OnDevice fires when a connection proves which device is behind an address, or a
+	// paired device turns out to have a new name.
+	OnDevice func()
 }
 
 // Supervisor runs the parent control-plane router and single-select event loop
@@ -89,8 +103,15 @@ type Supervisor struct {
 	mu           sync.Mutex
 	active       map[string]*activeWorker
 	retryCancels map[string]context.CancelFunc
-	acceptedPush map[string]protocol.FileMeta
+	acceptedPush map[string]acceptedPush
+	identityPEM  string                // sent to workers on stdin; never logged
+	pairing      *pairing              // at most one at a time
+	devices      map[string]string     // control address -> key fingerprint proved there
+	recvBatches  map[string]*recvBatch // approved incoming multi-file sends
+	sendBatches  map[string]*sendBatch // outgoing multi-file sends in progress
 	tcpPort      int
+	name         string // announced in HELLO, list and push offers
+	ghost        bool
 	started      bool
 	stopped      bool
 	runCtx       context.Context
@@ -119,12 +140,39 @@ func NewSupervisor(cfg SupervisorConfig) (*Supervisor, error) {
 		cfg.Logger = slog.Default()
 	}
 
+	if cfg.Identity == nil {
+		id, err := secure.New()
+		if err != nil {
+			return nil, err
+		}
+		cfg.Identity = id
+	}
+	if cfg.Trust == nil {
+		cfg.Trust, _ = secure.OpenBook("")
+	}
+	identityPEM, err := cfg.Identity.Export()
+	if err != nil {
+		return nil, err
+	}
+
 	ipcSup, err := ipc.NewSupervisor()
 	if err != nil {
 		return nil, fmt.Errorf("create ipc supervisor: %w", err)
 	}
 
+	// Progress events carry the job's batch tags; filled here for every emitter.
+	if onProgress, store := cfg.OnProgress, cfg.Store; onProgress != nil {
+		cfg.OnProgress = func(ev model.ProgressEvent) {
+			if job, ok := store.GetTransfer(ev.TransferID); ok {
+				ev.BatchInfo = job.BatchInfo
+			}
+			onProgress(ev)
+		}
+	}
+
 	return &Supervisor{
+		recvBatches:  make(map[string]*recvBatch),
+		sendBatches:  make(map[string]*sendBatch),
 		cfg:          cfg,
 		policy:       cfg.RetryPolicy.Normalized(),
 		ipcSup:       ipcSup,
@@ -132,9 +180,40 @@ func NewSupervisor(cfg SupervisorConfig) (*Supervisor, error) {
 		workerMsgCh:  make(chan workerPipeMsg, 128),
 		active:       make(map[string]*activeWorker),
 		retryCancels: make(map[string]context.CancelFunc),
-		acceptedPush: make(map[string]protocol.FileMeta),
+		acceptedPush: make(map[string]acceptedPush),
+		identityPEM:  identityPEM,
+		devices:      make(map[string]string),
 		tcpPort:      cfg.TCPPort,
+		name:         cfg.Name,
+		ghost:        cfg.Ghost,
 	}, nil
+}
+
+// SetName changes the name sent to peers from now on.
+func (s *Supervisor) SetName(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.name = name
+}
+
+// SetGhost refuses (or accepts again) inbound control connections. Transfers already
+// agreed run on their own data ports and are not touched.
+func (s *Supervisor) SetGhost(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ghost = on
+}
+
+func (s *Supervisor) localName() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.name
+}
+
+func (s *Supervisor) ghosted() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ghost
 }
 
 // Start launches the TCP accept pump (if ln != nil) and the single-select supervisor loop.
@@ -243,6 +322,7 @@ func (s *Supervisor) runLoop(ctx context.Context) {
 		case msg := <-s.workerMsgCh:
 			s.processWorkerMsg(ctx, msg)
 		case now := <-ticker.C:
+			s.expireBatches(time.Now())
 			expired := s.cfg.Store.ExpireOffers(now.UTC())
 			if s.cfg.OnOffer != nil {
 				for _, o := range expired {

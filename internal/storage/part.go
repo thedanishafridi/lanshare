@@ -32,6 +32,8 @@ type PartMeta struct {
 	Size         int64  `json:"size"`
 	ModTimeUnix  int64  `json:"mod_time_unix"`
 	BytesWritten int64  `json:"bytes_written"`
+	// Peer is the key fingerprint of the device sending the file.
+	Peer string `json:"peer,omitempty"`
 }
 
 // PartOpenOptions configures opening or resuming a staged .part file.

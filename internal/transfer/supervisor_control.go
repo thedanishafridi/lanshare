@@ -10,19 +10,20 @@ import (
 
 	"lanshare/internal/model"
 	"lanshare/internal/protocol"
+	"lanshare/internal/secure"
 	"lanshare/internal/syncstate"
 )
 
 func (s *Supervisor) localHello() protocol.HelloMsg {
 	s.mu.Lock()
-	port := s.tcpPort
+	port, name := s.tcpPort, s.name
 	s.mu.Unlock()
 	if port <= 0 {
 		port = 1
 	}
 	return protocol.HelloMsg{
 		PeerID:  s.cfg.PeerID,
-		Name:    s.cfg.Name,
+		Name:    name,
 		TCPPort: port,
 		Version: protocol.ProtocolVersion,
 	}
@@ -38,34 +39,85 @@ func (s *Supervisor) learnPeerName(peerAddr string, hello protocol.HelloMsg) {
 }
 
 // helloPeer exchanges HELLO on an outbound conn to peerAddr, learning the peer's name.
-func (s *Supervisor) helloPeer(ctx context.Context, conn net.Conn, peerAddr string) error {
+func (s *Supervisor) helloPeer(ctx context.Context, conn net.Conn, peerAddr string) (protocol.HelloMsg, error) {
 	remote, err := ExchangeHello(ctx, conn, s.localHello())
 	if err != nil {
-		return err
+		return remote, err
 	}
 	s.learnPeerName(peerAddr, remote)
-	return nil
+	s.learnDevice(peerAddr, secure.PeerFingerprint(conn), remote)
+	return remote, nil
+}
+
+// maxKnownDevices bounds the address book; a device can claim any port in its HELLO.
+const maxKnownDevices = 4096
+
+func (s *Supervisor) learnDevice(addr, fingerprint string, hello protocol.HelloMsg) {
+	relabelled, err := s.cfg.Trust.Relabel(fingerprint, hello.Name, hello.PeerID)
+	if err != nil {
+		s.cfg.Logger.Warn("save paired device's new name", "err", err)
+	}
+	s.mu.Lock()
+	changed := s.devices[addr] != fingerprint
+	if len(s.devices) >= maxKnownDevices {
+		clear(s.devices)
+	}
+	s.devices[addr] = fingerprint
+	s.mu.Unlock()
+	if (changed || relabelled) && s.cfg.OnDevice != nil {
+		s.cfg.OnDevice()
+	}
+}
+
+// DeviceAt is the key fingerprint last proved at a control address, or "".
+func (s *Supervisor) DeviceAt(addr string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.devices[addr]
+}
+
+// pinFor insists on a paired device's key when a transfer goes to the peer ID it uses, or to
+// the address where it was last seen; a device added by address has no peer ID of its own.
+func (s *Supervisor) pinFor(peerID, addr string) string {
+	if d, ok := s.cfg.Trust.ByPeerID(peerID); ok {
+		return d.Fingerprint
+	}
+	d, _ := s.cfg.Trust.Get(s.DeviceAt(addr))
+	return d.Fingerprint
 }
 
 // ProbePeer dials peerAddr and completes a HELLO exchange so a manual peer learns its name.
 func (s *Supervisor) ProbePeer(ctx context.Context, peerAddr string) error {
-	conn, err := (&net.Dialer{Timeout: DefaultControlTimeout}).DialContext(ctx, "tcp", peerAddr)
+	conn, err := s.dialControl(ctx, peerAddr, nil)
 	if err != nil {
-		return fmt.Errorf("dial peer %q: %w", peerAddr, err)
+		return err
 	}
 	defer conn.Close()
-	return s.helloPeer(ctx, conn, peerAddr)
+	_, err = s.helloPeer(ctx, conn, peerAddr)
+	return err
 }
 
-func (s *Supervisor) handleControlConn(ctx context.Context, conn net.Conn) {
-	defer conn.Close()
+func (s *Supervisor) handleControlConn(ctx context.Context, raw net.Conn) {
+	defer raw.Close()
 
+	// Before the handshake, whose certificate says which device this is.
+	if s.ghosted() {
+		return
+	}
+	conn, err := s.cfg.Identity.Server(ctx, raw, "")
+	if err != nil {
+		s.cfg.Logger.Debug("control handshake failed", "remote", raw.RemoteAddr().String(), "err", err)
+		return
+	}
+	defer conn.Close()
 	remoteHello, err := ExchangeHello(ctx, conn, s.localHello())
 	if err != nil {
 		s.cfg.Logger.Debug("control HELLO failed", "remote", conn.RemoteAddr().String(), "err", err)
 		return
 	}
-	s.learnPeerName(net.JoinHostPort(remoteHostFromConn(conn), strconv.Itoa(remoteHello.TCPPort)), remoteHello)
+	peerAddr := net.JoinHostPort(remoteHostFromConn(conn), strconv.Itoa(remoteHello.TCPPort))
+	s.learnPeerName(peerAddr, remoteHello)
+	s.learnDevice(peerAddr, secure.PeerFingerprint(conn), remoteHello)
 
 	if err := setReadDeadline(ctx, conn, DefaultControlTimeout); err != nil {
 		return
@@ -76,10 +128,14 @@ func (s *Supervisor) handleControlConn(ctx context.Context, conn net.Conn) {
 		s.cfg.Logger.Debug("control read initial request failed", "peer_id", remoteHello.PeerID, "err", err)
 		return
 	}
+	// Again: ghost may have gone on while this connection was waiting to send its request.
+	if s.ghosted() {
+		return
+	}
 
 	switch frame.Type {
 	case protocol.MsgListReq:
-		if err := ServeListResponse(ctx, conn, s.cfg.PeerID, s.cfg.Name, s.cfg.Indexer); err != nil {
+		if err := ServeListResponse(ctx, conn, s.cfg.PeerID, s.localName(), s.cfg.Indexer); err != nil {
 			s.cfg.Logger.Debug("ServeListResponse failed", "peer_id", remoteHello.PeerID, "err", err)
 		}
 
@@ -98,6 +154,14 @@ func (s *Supervisor) handleControlConn(ctx context.Context, conn net.Conn) {
 			return
 		}
 		s.handleIncomingPushOffer(ctx, conn, remoteHello, offer)
+
+	case protocol.MsgPair:
+		var msg protocol.PairMsg
+		if err := protocol.DecodeJSONPayload(frame, &msg); err != nil {
+			s.sendControlErr(ctx, conn, "", "BAD_REQUEST", err.Error())
+			return
+		}
+		s.handleIncomingPairing(ctx, conn, remoteHello, msg)
 
 	default:
 		s.sendControlErr(ctx, conn, "", "UNEXPECTED_FRAME", fmt.Sprintf("unsupported request %s", frame.Type))
@@ -169,6 +233,7 @@ func (s *Supervisor) handleIncomingPull(
 		TransferID:       req.TransferID,
 		Offset:           req.Offset,
 		PeerAddr:         remoteIP,
+		PeerFingerprint:  secure.PeerFingerprint(conn),
 		Token:            token,
 		FileRelPath:      meta.RelPath,
 		Size:             meta.Size,
@@ -204,13 +269,13 @@ func (s *Supervisor) handleIncomingPull(
 
 // ListPeerFiles dials peerAddr, exchanges HELLO, and requests its validated relative file list.
 func (s *Supervisor) ListPeerFiles(ctx context.Context, peerAddr string) (protocol.ListRespMsg, error) {
-	conn, err := (&net.Dialer{Timeout: DefaultControlTimeout}).DialContext(ctx, "tcp", peerAddr)
+	conn, err := s.dialControl(ctx, peerAddr, nil)
 	if err != nil {
-		return protocol.ListRespMsg{}, fmt.Errorf("dial peer %q: %w", peerAddr, err)
+		return protocol.ListRespMsg{}, err
 	}
 	defer conn.Close()
 
-	if err := s.helloPeer(ctx, conn, peerAddr); err != nil {
+	if _, err := s.helloPeer(ctx, conn, peerAddr); err != nil {
 		return protocol.ListRespMsg{}, err
 	}
 	return RequestFileList(ctx, conn)
