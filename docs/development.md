@@ -38,6 +38,8 @@ go test -v ./internal/storage -run TestTwoProcessLockContention
 2. Pull a file from Bob's `shared/` and check the SHA-256 badge and the history row.
 3. Push a file to Bob, reject it, push again and accept it.
 4. Start a large transfer, kill its worker in Task Manager, and confirm a new worker PID resumes it.
-5. Press Ctrl+C on both nodes and confirm `Get-Process lanshare` finds nothing.
+5. Pair Alice with Bob, compare the codes, and confirm the next file arrives without a dialog.
+6. Double-click `lanshare.exe`, connect a real phone by its QR code, and send a photo each way.
+7. Press Ctrl+C on both nodes and confirm `Get-Process lanshare` finds nothing.
 
 `docs/history/build-logs/` holds the decision and history logs from the original build; they describe the code as it was then.

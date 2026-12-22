@@ -3,7 +3,7 @@
 <p>Peer-to-peer file sharing for a Windows LAN, built as an Operating Systems course project.<br>Each transfer runs in its own child process, and the parent tracks it through pipes, a semaphore, file locks and a Job Object.</p>
 </div>
 
-![Alice's LANShare page after pulling two files from Bob: worker PIDs, SHA-256 OK badges and the history table](docs/media/ui.png)
+![Alice's LANShare page: her laptop in the middle with its menu open, and Bob's laptop on the ring around it](docs/media/ui.png)
 
 LANShare is a single Go binary. Run it on two machines on the same network (or twice on one machine) and each node finds the other over UDP broadcast. You browse a peer's `shared/` folder in a local web page, pull files from it or drag files onto it, and watch every transfer run in a separate `lanshare.exe --worker` process with a live progress bar and a SHA-256 check at the end.
 
@@ -35,9 +35,19 @@ To try it on one machine, start two nodes in two terminals:
 .\lanshare.exe --port 9002 --peer 127.0.0.1:9001 --data-dir .\data_bob --name Bob --ui-addr 127.0.0.1:8081
 ```
 
-Open `http://127.0.0.1:8080` for Alice and `http://127.0.0.1:8081` for Bob. Files you put in `data_bob\shared\` show up when Alice clicks **Browse** on Bob's card.
+Open `http://127.0.0.1:8080` for Alice and `http://127.0.0.1:8081` for Bob. Files you put in `data_bob\shared\` show up when Alice clicks Bob on the ring.
 
-Across two PCs, allow `lanshare.exe` on **Private** networks in Windows Defender Firewall so the UDP discovery port, the TCP control port and the workers' random data ports can receive connections.
+Double-clicking `lanshare.exe` works too: it opens the page in your browser and stays in the notification area, where the icon's menu has ghost mode and Quit. Starting it again opens the same page instead of a second node.
+
+## What the page does
+
+- **Send** by dropping files or folders on a device. They ask once for the whole lot, and a batch can hold up to 1000 files.
+- **Share** files from the device menu in the middle of the ring. Anyone on the network can download those.
+- **Ghost mode** hides this computer: nobody can see it, browse it or send to it. You can still send.
+- **Pair** a device you use often by comparing a six-digit code on both screens. Its files then arrive without asking.
+- **Connect a phone** by scanning a QR code with its camera. No app is needed. The phone can send files and download shared ones while its page is open.
+
+Across two PCs, allow `lanshare.exe` on **Private** networks in Windows Defender Firewall so the UDP discovery port, the TCP control port and the workers' random data ports can receive connections. Phones need the same rule.
 
 ## Flags
 
@@ -49,13 +59,18 @@ Across two PCs, allow `lanshare.exe` on **Private** networks in Windows Defender
 | `--data-dir` | `./data` | Root for `shared/`, `downloads/`, `outbox/`, `history/` and `runtime.json` |
 | `--name` | hostname | Name shown to other peers |
 | `--ui-addr` | `127.0.0.1:8080` | Web UI address; must be loopback |
+| `--tray` | `false` | Open the page and stay in the notification area, as a double-click does |
 | `--worker` | `false` | Internal: set by the parent when it starts a worker |
 
 `LANSHARE_BIND_HOST` sets the host the TCP control listener binds to (default all interfaces). `LANSHARE_DISABLE_IFACE_BROADCAST=1` turns off the per-interface broadcasts. Both exist for the end-to-end tests.
 
 ## Security model
 
-The web UI listens on loopback only. It rejects requests whose `Host` or `Origin` is not loopback and requires an `X-LANShare-Client: 1` header on every `POST`, which blocks CSRF and DNS rebinding from other sites. Peers can only read `shared/` and write `downloads/`; paths are resolved inside those roots, junctions included, and Windows reserved names are renamed. Traffic between peers is plain TCP and discovery beacons are not signed, so run it on a network you trust.
+The web UI listens on loopback only. It rejects requests whose `Host` or `Origin` is not loopback and requires an `X-LANShare-Client: 1` header on every `POST`, which blocks CSRF and DNS rebinding from other sites. Peers can only read `shared/` and write `downloads/`; paths are resolved inside those roots, junctions included, and Windows reserved names are renamed. 
+
+Traffic between computers runs over TLS 1.3. Each node has its own key, kept in `identity.key` and encrypted to the Windows account. An unpaired device proves only that it is the same device as earlier in the connection, so someone who controls the network could still pose as a stranger you have never met. Pairing closes that gap: both people compare a six-digit code, and from then on the name only counts with the right key behind it. Discovery beacons are not signed, so names on the ring are claims until a device is paired.
+
+Phones are the exception: their page is plain HTTP, because a phone's browser would reject a certificate made by this app. Anyone on the same network who can capture traffic could read those files. The entrance is open only while a code is on screen or a phone is connected, a code works once and for two minutes, and somebody at the computer has to allow each phone. It has none of the control page's routes.
 
 ## Docs
 
