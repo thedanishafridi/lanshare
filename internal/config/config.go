@@ -29,6 +29,12 @@ type DataDirs struct {
 	History     string
 	HistoryFile string
 	RuntimeFile string
+	// SettingsFile keeps what must survive a restart: peer ID, name, ghost mode.
+	SettingsFile string
+	// IdentityFile holds the device's private key, encrypted to the Windows account.
+	IdentityFile string
+	// TrustedFile lists the devices the user has paired with.
+	TrustedFile string
 }
 
 // NewDataDirs resolves the standard LANShare directory layout rooted at root.
@@ -43,14 +49,17 @@ func NewDataDirs(root string) (DataDirs, error) {
 	}
 	historyDir := filepath.Join(absRoot, "history")
 	return DataDirs{
-		Root:        absRoot,
-		Shared:      filepath.Join(absRoot, "shared"),
-		Downloads:   filepath.Join(absRoot, "downloads"),
-		Outbox:      filepath.Join(absRoot, "outbox"),
-		Locks:       filepath.Join(absRoot, ".locks"),
-		History:     historyDir,
-		HistoryFile: filepath.Join(historyDir, "history.jsonl"),
-		RuntimeFile: filepath.Join(absRoot, "runtime.json"),
+		Root:         absRoot,
+		Shared:       filepath.Join(absRoot, "shared"),
+		Downloads:    filepath.Join(absRoot, "downloads"),
+		Outbox:       filepath.Join(absRoot, "outbox"),
+		Locks:        filepath.Join(absRoot, ".locks"),
+		History:      historyDir,
+		HistoryFile:  filepath.Join(historyDir, "history.jsonl"),
+		RuntimeFile:  filepath.Join(absRoot, "runtime.json"),
+		SettingsFile: filepath.Join(absRoot, "settings.json"),
+		IdentityFile: filepath.Join(absRoot, "identity.key"),
+		TrustedFile:  filepath.Join(absRoot, "trusted.json"),
 	}, nil
 }
 
@@ -75,9 +84,13 @@ type Config struct {
 	Peers         []string
 	DataDir       string
 	Name          string
-	UIAddr        string
-	Worker        bool
-	Dirs          DataDirs
+	// NameExplicit is true when --name was passed; it then beats a saved name.
+	NameExplicit bool
+	UIAddr       string
+	Worker       bool
+	// Tray runs LANShare as a desktop app: tray icon, notifications, page opened in the browser.
+	Tray bool
+	Dirs DataDirs
 }
 
 // stringSliceFlag implements flag.Value for repeatable flags like --peer.
@@ -115,6 +128,7 @@ func ParseFlags(args []string) (Config, error) {
 	fs.StringVar(&cfg.DataDir, "data-dir", DefaultDataDir, "Root data directory for shared, downloads, outbox, and history")
 	fs.StringVar(&cfg.Name, "name", defaultName, "Human-readable peer display name")
 	fs.StringVar(&cfg.UIAddr, "ui-addr", DefaultUIAddr, "Local HTTP bind address for Web UI")
+	fs.BoolVar(&cfg.Tray, "tray", false, "Open the page and stay in the notification area, as a double-click does")
 	fs.BoolVar(&cfg.Worker, "worker", false, "Run in internal child transfer-worker mode")
 
 	if err := fs.Parse(args); err != nil {
@@ -124,6 +138,11 @@ func ParseFlags(args []string) (Config, error) {
 		return Config{}, fmt.Errorf("unexpected positional arguments: %v", fs.Args())
 	}
 
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "name" {
+			cfg.NameExplicit = true
+		}
+	})
 	cfg.Peers = append([]string(nil), peers...)
 	cfg.Name = strings.TrimSpace(cfg.Name)
 	cfg.DataDir = strings.TrimSpace(cfg.DataDir)

@@ -43,8 +43,10 @@ type Config struct {
 	// Zero uses DefaultMaxDiscoveredPeers.
 	MaxDiscoveredPeers int
 	Logger             *slog.Logger
-	OnPeerUpdate       func(rec syncstate.PeerRecord, changed bool)
-	OnPeerExpired      func(rec syncstate.PeerRecord)
+	// Ghost starts the service silent: it listens but sends no beacons.
+	Ghost         bool
+	OnPeerUpdate  func(rec syncstate.PeerRecord, changed bool)
+	OnPeerExpired func(rec syncstate.PeerRecord)
 }
 
 // Service runs UDP broadcast peer discovery, manual peer registration, and stale peer expiry.
@@ -61,6 +63,11 @@ type Service struct {
 	wg        sync.WaitGroup
 	started   bool
 	stopped   bool
+	name      string // announced name; guarded by mu
+	ghost     bool   // guarded by mu
+
+	// sendMu is held for a whole beacon send, so none is in flight once SetGhost returns.
+	sendMu sync.Mutex
 }
 
 // NewService constructs a discovery Service bound to store.
@@ -100,7 +107,36 @@ func NewService(cfg Config, store *syncstate.Store) (*Service, error) {
 		store:   store,
 		limiter: newSourceLimiter(cfg.BeaconRatePerSource, cfg.BeaconBurstPerSource),
 		now:     time.Now,
+		name:    cfg.Name,
+		ghost:   cfg.Ghost,
 	}, nil
+}
+
+// SetName changes the announced name and announces it at once.
+func (s *Service) SetName(name string) {
+	s.mu.Lock()
+	s.name = name
+	s.mu.Unlock()
+	s.announce()
+}
+
+// SetGhost stops or resumes beacons. Resuming announces at once.
+func (s *Service) SetGhost(on bool) {
+	s.sendMu.Lock()
+	s.mu.Lock()
+	s.ghost = on
+	s.mu.Unlock()
+	s.sendMu.Unlock()
+	if !on {
+		s.announce()
+	}
+}
+
+func (s *Service) announce() {
+	if err := s.SendBeaconNow(); err != nil {
+		// Not started yet or no healthy interface; the broadcast loop retries.
+		s.cfg.Logger.Debug("immediate beacon not sent", "err", err)
+	}
 }
 
 // BoundPort returns the actual bound UDP discovery port (useful when binding :0).
@@ -250,15 +286,23 @@ func (s *Service) Stop() error {
 
 // SendBeaconNow encodes and transmits one discovery beacon across all active broadcast
 // targets and explicit ExtraTargets, isolating per-interface/per-target send errors.
+// It sends nothing while ghosted.
 func (s *Service) SendBeaconNow() error {
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
+
 	s.mu.Lock()
 	conn := s.conn
 	port := s.cfg.DiscoveryPort
 	if port <= 0 {
 		port = s.boundPort
 	}
+	name, ghost := s.name, s.ghost
 	s.mu.Unlock()
 
+	if ghost {
+		return nil
+	}
 	if conn == nil {
 		return errors.New("discovery UDP socket not started")
 	}
@@ -268,7 +312,7 @@ func (s *Service) SendBeaconNow() error {
 
 	payload, err := protocol.EncodeBeacon(protocol.DiscoveryBeacon{
 		PeerID:        s.cfg.PeerID,
-		Name:          s.cfg.Name,
+		Name:          name,
 		TCPPort:       s.cfg.TCPPort,
 		Version:       protocol.ProtocolVersion,
 		TimestampUnix: time.Now().UTC().Unix(),
