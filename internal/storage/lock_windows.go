@@ -37,18 +37,30 @@ const LocksDirName = ".locks"
 
 // LockPathFor returns the dedicated .lock file path for targetPath.
 // LANShare ALWAYS locks a dedicated .lock file, never the .part or target data file itself.
-// targetPath sits directly in a staging directory (downloads/ or outbox/), and its lock file
-// lives in the sibling <data-dir>/.locks directory under a name hashed from the target path,
-// so lock files never appear next to the user's files. A path that already ends in .lock is
-// returned unchanged.
+// targetPath sits in a staging directory (downloads/ or outbox/), or in a folder below it when
+// it came with one, and its lock file lives in the <data-dir>/.locks directory under a name
+// hashed from the target path, so lock files never appear next to the user's files. That is the
+// nearest .locks above the target; without one, it goes beside the target's own directory.
+// A path that already ends in .lock is returned unchanged.
 func LockPathFor(targetPath string) string {
 	cleaned := filepath.Clean(targetPath)
 	if strings.HasSuffix(strings.ToLower(cleaned), ".lock") {
 		return cleaned
 	}
 	sum := sha256.Sum256([]byte(strings.ToLower(cleaned)))
-	locksDir := filepath.Join(filepath.Dir(filepath.Dir(cleaned)), LocksDirName)
-	return filepath.Join(locksDir, hex.EncodeToString(sum[:16])+".lock")
+	name := hex.EncodeToString(sum[:16]) + ".lock"
+	base := filepath.Dir(filepath.Dir(cleaned))
+	for dir := base; ; {
+		locksDir := filepath.Join(dir, LocksDirName)
+		if info, err := os.Stat(locksDir); err == nil && info.IsDir() {
+			return filepath.Join(locksDir, name)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return filepath.Join(base, LocksDirName, name)
+		}
+		dir = parent
+	}
 }
 
 // FileLock holds an active OS-level LockFileEx lock on a dedicated .lock file.
